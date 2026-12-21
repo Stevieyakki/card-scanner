@@ -1,4 +1,86 @@
-// Hands-free Pokémon card scanner: camera + motion trigger + OCR + TCGdex prices. No AI services.
+// Picture-matching helpers, added to Core (must match tools/build_index.py exactly).
+(function (root) {
+  'use strict';
+  // ---------- image fingerprints (must match tools/build_index.py exactly) ----------
+  // rgb: Uint8 array (R,G,B per pixel, no alpha) of the card resized to 256 x 352.
+  const FW = 256, FH = 352;
+  const DCT = (() => { const c = new Float64Array(8 * 32); for (let u = 0; u < 8; u++) for (let x = 0; x < 32; x++) c[u * 32 + x] = Math.cos(Math.PI * (2 * x + 1) * u / 64); return c; })();
+  function blockMeans(gray, x0, y0, bw, bh) {
+    const m = new Float64Array(32 * 32);
+    for (let by = 0; by < 32; by++) for (let bx = 0; bx < 32; bx++) {
+      let s = 0;
+      for (let y = y0 + by * bh; y < y0 + (by + 1) * bh; y++) for (let x = x0 + bx * bw; x < x0 + (bx + 1) * bw; x++) s += gray[y * FW + x];
+      m[by * 32 + bx] = s / (bw * bh);
+    }
+    return m;
+  }
+  function phash(m) {
+    // 2-D DCT-II, keep the lowest 8x8 frequencies
+    const tmp = new Float64Array(8 * 32), d = new Float64Array(64);
+    for (let u = 0; u < 8; u++) for (let x = 0; x < 32; x++) { let s = 0; for (let y = 0; y < 32; y++) s += DCT[u * 32 + y] * m[y * 32 + x]; tmp[u * 32 + x] = s; }
+    for (let u = 0; u < 8; u++) for (let v = 0; v < 8; v++) { let s = 0; for (let x = 0; x < 32; x++) s += tmp[u * 32 + x] * DCT[v * 32 + x]; d[u * 8 + v] = s; }
+    const rest = Array.from(d.slice(1)).sort((a, b) => a - b), med = (rest[31] + rest[32]) / 2;
+    const out = new Uint8Array(8);
+    for (let i = 0; i < 64; i++) if (d[i] > med) out[i >> 3] |= 1 << (7 - (i & 7));
+    return out;
+  }
+  function fingerprint(rgb) {
+    const gray = new Float64Array(FW * FH);
+    for (let i = 0; i < FW * FH; i++) gray[i] = 0.299 * rgb[i * 3] + 0.587 * rgb[i * 3 + 1] + 0.114 * rgb[i * 3 + 2];
+    const whole = phash(blockMeans(gray, 0, 0, 8, 11));
+    const art = phash(blockMeans(gray, 32, 48, 6, 4));
+    // 4x4 grid of average colour, divided by the card's overall brightness so lighting matters less
+    let tot = 0; for (let i = 0; i < FW * FH; i++) tot += gray[i];
+    const mean = Math.max(1, tot / (FW * FH)), col = new Uint8Array(48);
+    for (let gy = 0; gy < 4; gy++) for (let gx = 0; gx < 4; gx++) for (let ch = 0; ch < 3; ch++) {
+      let s = 0;
+      for (let y = gy * 88; y < (gy + 1) * 88; y++) for (let x = gx * 64; x < (gx + 1) * 64; x++) s += rgb[(y * FW + x) * 3 + ch];
+      col[(gy * 4 + gx) * 3 + ch] = Math.max(0, Math.min(255, Math.round(s / (64 * 88) / mean * 128)));
+    }
+    const rec = new Uint8Array(64); rec.set(whole, 0); rec.set(art, 8); rec.set(col, 16);
+    return rec;
+  }
+  const POP = (() => { const t = new Uint8Array(256); for (let i = 0; i < 256; i++) t[i] = (i & 1) + t[i >> 1]; return t; })();
+  // score: lower is more alike. a, b: 64-byte records (b may be a view into the big index)
+  function fpScore(a, b, bo = 0) {
+    let hw = 0, ha = 0, c = 0;
+    for (let i = 0; i < 8; i++) hw += POP[a[i] ^ b[bo + i]];
+    for (let i = 8; i < 16; i++) ha += POP[a[i] ^ b[bo + i]];
+    for (let i = 16; i < 64; i++) c += Math.abs(a[i] - b[bo + i]);
+    return { score: hw + ha + c / 48 / 4, hw, ha, col: c / 48 };
+  }
+  // best matches for one or more query records (e.g. upright and upside down). index: Uint8Array of n*64.
+  function bestMatches(queries, index, n, k = 12) {
+    const best = [];
+    for (let j = 0; j < n; j++) {
+      let top = null;
+      for (const q of queries) { const r = fpScore(q, index, j * 64); if (!top || r.score < top.score) top = r; }
+      if (best.length < k || top.score < best[best.length - 1].score) {
+        best.push({ i: j, ...top }); best.sort((a, b) => a.score - b.score); if (best.length > k) best.pop();
+      }
+    }
+    return best;
+  }
+
+  // outer edges of a card lying on a darker tray, in a crop that has tray all round. Returns {x0,y0,x1,y1} or null.
+  function findOuterEdges(rgba, w, h) {
+    const lum = (x, y) => { const i = (y * w + x) * 4; return 0.299 * rgba[i] + 0.587 * rgba[i + 1] + 0.114 * rgba[i + 2]; };
+    const tray = [lum(2, 2), lum(w - 3, 2), lum(2, h - 3), lum(w - 3, h - 3)].sort((a, b) => a - b)[1];
+    const thr = tray + 35;
+    const med = a => { if (a.length < 5) return null; a.sort((p, q) => p - q); return a[a.length >> 1]; };
+    const scan = (n, len, get) => { const out = []; for (let k = 0; k < 15; k++) { const t = Math.round(n * (0.3 + 0.4 * k / 14)); for (let i = 0; i < len * 0.45; i++) if (get(t, i) > thr) { out.push(i); break; } } return med(out); };
+    const L = scan(h, w, (y, i) => lum(i, y)), R = scan(h, w, (y, i) => lum(w - 1 - i, y));
+    const T = scan(w, h, (x, i) => lum(x, i)), B = scan(w, h, (x, i) => lum(x, h - 1 - i));
+    if (L == null || R == null || T == null || B == null) return null;
+    const x0 = L, x1 = w - 1 - R, y0 = T, y1 = h - 1 - B;
+    if (x1 - x0 < w * 0.4 || y1 - y0 < h * 0.4) return null;
+    return { x0, y0, x1, y1 };
+  }
+  Object.assign(root.Core, { fingerprint, fpScore, bestMatches, findOuterEdges, FW, FH });
+})(self);
+
+// Hands-free Pokémon card scanner: camera + motion trigger + picture matching against a card library,
+// with optional AI backup for cards the picture match isn't sure about. Prices from TCGdex.
 (() => {
 'use strict';
 const C = window.Core;
@@ -136,15 +218,62 @@ function crop(canvas, x, y, w, h, scale = 1, prep = false) {
   return c;
 }
 
-let worker = null;
-async function ocr(canvas, psm, whitelist) {
-  if (!worker) {
-    setStatus('busy', 'Loading text reader (first time only)…');
-    worker = await Tesseract.createWorker('eng');
+// ---------- card library (image fingerprints) ----------
+let lib = null, libCards = null;
+async function loadLibrary() {
+  try {
+    const [c, h] = await Promise.all([fetch('index/cards.json'), fetch('index/hashes.bin')]);
+    if (!c.ok || !h.ok) throw new Error('missing');
+    libCards = await c.json(); lib = new Uint8Array(await h.arrayBuffer());
+    if (lib.length !== libCards.length * 64) throw new Error('mismatch');
+    $('libNote').textContent = `Card library: ${libCards.length.toLocaleString('en-GB')} cards`;
+  } catch (e) { lib = null; $('libNote').textContent = 'Card library not built yet'; }
+}
+
+// ---------- AI backup (Anthropic API, key kept on this phone only) ----------
+const AI_MODEL = 'claude-haiku-5-5', PRICE_IN = 0.10 / 1e6, PRICE_OUT = 0.50 / 1e6; // US$ per token
+let ai = ls.get('ai', { on: false, always: false, scans: 0, usd: 0 });
+let aiKey = ls.get('ai-key', '');
+function showAi() {
+  $('aiOn').checked = !!ai.on; $('aiAlways').checked = !!ai.always;
+  $('aiKey').value = aiKey ? '••••••••' + aiKey.slice(-4) : '';
+  $('aiStats').textContent = ai.scans ? `${ai.scans} AI look-up${ai.scans > 1 ? 's' : ''} so far, about ${(ai.usd * rates.USD * 100).toFixed(1)}p in total.` : 'No AI look-ups yet.';
+}
+const aiReady = () => !!(aiKey && ai.on);
+
+async function askAI(jpegB64, cands) {
+  const list = cands.map((c, n) => `${n + 1}. id=${c.id} | ${c.name} | ${c.setName || ''}`).join('\n');
+  const prompt = `This photo shows one Pokémon trading card, lying flat. Identify it exactly.
+${cands.length ? `A picture match suggests these possible cards (best first):\n${list}\nIf one of them is clearly this exact card (same artwork, same set), give its id.` : ''}
+Read the card's name and the collector number printed at the bottom (like 4/102, 198/165, TG05/TG30 or SWSH050).
+Reply with ONLY a JSON object: {"pick": "<id from the list or null>", "name": "<card name>", "number": "<collector number or null>", "set": "<set name if you know it, else null>", "language": "<language printed on the card>"}`;
+  const r = await fetch('https://api.anthropic.com/v1/messages', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-api-key': aiKey, 'anthropic-version': '2023-06-01', 'anthropic-dangerous-direct-browser-access': 'true' },
+    body: JSON.stringify({ model: AI_MODEL, max_tokens: 300, messages: [{ role: 'user', content: [
+      { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: jpegB64 } },
+      { type: 'text', text: prompt }] }] })
+  });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) {
+    const msg = j?.error?.message || ('error ' + r.status);
+    throw new Error(r.status === 401 ? 'The AI key was not accepted. Check it in AI backup below.' : r.status === 429 || r.status === 529 ? 'The AI is busy right now. Try again in a moment.' : 'AI look-up failed: ' + msg);
   }
-  await worker.setParameters({ tessedit_pageseg_mode: String(psm), tessedit_char_whitelist: whitelist || '' });
-  const r = await worker.recognize(canvas);
-  return r.data.text || '';
+  const u = j.usage || {};
+  ai.scans++; ai.usd += (u.input_tokens || 0) * PRICE_IN + (u.output_tokens || 0) * PRICE_OUT; ls.set('ai', ai); showAi();
+  const text = (j.content || []).map(b => b.text || '').join('');
+  const m = text.match(/\{[\s\S]*\}/);
+  if (!m) throw new Error('The AI reply could not be read.');
+  return JSON.parse(m[0]);
+}
+
+function toFingerprint(canvas) {
+  const c = document.createElement('canvas'); c.width = C.FW; c.height = C.FH;
+  const x = c.getContext('2d', { willReadFrequently: true }); x.imageSmoothingQuality = 'high';
+  x.drawImage(canvas, 0, 0, C.FW, C.FH);
+  const d = x.getImageData(0, 0, C.FW, C.FH).data, rgb = new Uint8Array(C.FW * C.FH * 3);
+  for (let i = 0, j = 0; i < d.length; i += 4, j += 3) { rgb[j] = d[i]; rgb[j + 1] = d[i + 1]; rgb[j + 2] = d[i + 2]; }
+  return C.fingerprint(rgb);
 }
 
 async function capture(f) {
@@ -162,35 +291,44 @@ async function capture(f) {
     const m = Math.round(Math.max(bw, bh) * 0.05);
     const x0 = Math.max(0, bx - m), y0 = Math.max(0, by - m), x1 = Math.min(s.vw, bx + bw + m), y1 = Math.min(s.vh, by + bh + m);
     let withMargin = crop(full, x0, y0, x1 - x0, y1 - y0);
-    let card = crop(full, bx, by, bw, bh);
-    if (card.width > card.height) { withMargin = rotate(withMargin, 90); card = rotate(card, 90); }
+    if (withMargin.width > withMargin.height) withMargin = rotate(withMargin, 90);
 
-    // centering (orientation-independent apart from swapping, which we resolve after OCR)
+    // tighten to the card's own edges, then measure centering
     const wm = withMargin.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, withMargin.width, withMargin.height);
+    const e = C.findOuterEdges(wm.data, withMargin.width, withMargin.height);
+    const card = e ? crop(withMargin, e.x0, e.y0, e.x1 - e.x0 + 1, e.y1 - e.y0 + 1) : crop(full, bx, by, bw, bh);
     const cent = C.measureCentering(wm.data, withMargin.width, withMargin.height);
+    const upside = rotate(card, 180);
+    dbg(card);
 
-    // number: try bottom strip, then the card upside down, then the other 90° turn
-    let parsed = null, raw = '', flipped = false;
-    const tries = [card, rotate(card, 180)];
-    for (let t = 0; t < tries.length && !parsed; t++) {
-      const c = tries[t], H = c.height, W = c.width;
-      const strip = crop(c, 0, H * 0.89, W, H * 0.11, Math.min(3, 1600 / W), true);
-      dbg(strip);
-      raw = await ocr(strip, 11, '0123456789/ABCDEFGHIJKLMNOPQRSTUVWXYZ ');
-      parsed = C.parseNumber(raw);
-      if (parsed) { flipped = t === 1; if (flipped) card = c; }
+    // picture match against the library (upright and upside down)
+    let cands = [], confident = false, matched = null;
+    if (lib) {
+      const best = C.bestMatches([toFingerprint(card), toFingerprint(upside)], lib, libCards.length, 12);
+      await setsReady;
+      cands = best.map(b => { const [id, name, image] = libCards[b.i]; const sid = id.slice(0, id.lastIndexOf('-')); return { id, name, image, score: b.score, setName: sets.get(sid)?.name || sid }; });
+      const b0 = cands[0], other = cands.find(c => c.name !== b0.name), twin = cands.find(c => c !== b0 && c.name === b0.name && c.score - b0.score < 3);
+      confident = b0.score <= 28 && (!other || other.score - b0.score >= 8) && !twin;
+      matched = b0;
+      $('dbgText').textContent = `best: ${cands.slice(0, 5).map(c => `${c.id} ${c.name} ${c.score.toFixed(1)}`).join('\n')}\nconfident: ${confident}\ncentering: ${JSON.stringify(cent)}`;
     }
-    // name from the top strip of the (now upright) card
-    const H = card.height, W = card.width;
-    const nameStrip = crop(card, W * 0.08, H * 0.025, W * 0.62, H * 0.085, Math.min(3, 1200 / (W * 0.62)), true);
-    const nameRaw = await ocr(nameStrip, 7, '');
-    const name = C.cleanName(nameRaw);
-    $('dbgText').textContent = `number OCR: ${raw.trim()}\nparsed: ${JSON.stringify(parsed)}\nname OCR: ${nameRaw.trim()} -> ${name}\ncentering: ${JSON.stringify(cent)}`;
+    const photo = crop(card, 0, 0, card.width, card.height, 240 / card.width).toDataURL('image/jpeg', 0.7);
 
-    const photo = crop(card, 0, 0, W, H, 240 / W).toDataURL('image/jpeg', 0.7);
-    if (!parsed && !name) { renderFail(photo); return; }
-    setStatus('busy', 'Looking up prices…');
-    await lookup({ parsed, name, photo, cent });
+    if (confident && !ai.always) { setStatus('busy', 'Looking up prices…'); return await showCard(matched.id, photo, cent, 'picture match'); }
+
+    if (aiReady()) {
+      setStatus('busy', 'Asking the AI…');
+      const big = crop(card, 0, 0, card.width, card.height, Math.min(1, 900 / card.height)).toDataURL('image/jpeg', 0.85).split(',')[1];
+      let r;
+      try { r = await askAI(big, cands.slice(0, 8)); }
+      catch (err) { showErr(err.message); if (cands.length) renderChoices(cands.slice(0, 9), photo, cent, null, ''); return; }
+      $('dbgText').textContent += `\nAI: ${JSON.stringify(r)}`;
+      if (r.pick && cands.some(c => c.id === r.pick)) return await showCard(r.pick, photo, cent, 'AI');
+      setStatus('busy', 'Looking up prices…');
+      return await lookup({ parsed: r.number ? C.parseNumber(String(r.number)) : null, name: C.cleanName(r.name || ''), photo, cent, via: 'AI' });
+    }
+    if (cands.length) { renderChoices(cands.slice(0, 9), photo, cent, null, ''); return; }
+    renderFail(photo, null, '');
   } catch (e) {
     console.error(e); showErr('Something went wrong reading that card. Try again, or type the name below.');
   } finally {
@@ -203,7 +341,7 @@ function dbg(c) { const d = $('dbg'); d.width = c.width; d.height = c.height; d.
 // ---------- lookup ----------
 async function getJSON(url) { const r = await fetch(url); if (!r.ok) throw new Error(r.status); return r.json(); }
 
-async function lookup({ parsed, name, photo, cent }) {
+async function lookup({ parsed, name, photo, cent, via }) {
   hideErr();
   let cards = [];
   try {
@@ -231,11 +369,11 @@ async function lookup({ parsed, name, photo, cent }) {
   cards = cards.filter(c => c && c.id && c.localId);
   if (!cards.length) { renderFail(photo, parsed, name); return; }
   const { list, confident } = C.rankCandidates(cards, sets, parsed, name);
-  if (confident) return showCard(list[0].id, photo, cent);
+  if (confident) return showCard(list[0].id, photo, cent, via);
   renderChoices(list.slice(0, 12), photo, cent, parsed, name);
 }
 
-async function showCard(id, photo, cent) {
+async function showCard(id, photo, cent, via) {
   let c;
   try { c = await getJSON(`${API}/cards/${encodeURIComponent(id)}`); }
   catch (e) { showErr('Could not load that card. Try again.'); return; }
@@ -251,6 +389,7 @@ async function showCard(id, photo, cent) {
       <div class="meta">${esc(c.set?.name || '')} · ${esc(c.localId)}/${esc(c.set?.cardCount?.official ?? '?')}${c.rarity ? ' · ' + esc(c.rarity) : ''}</div>
       <div class="big">${gbp(main?.gbp)}</div>
       <div class="small">${main ? esc(main.src + ' ' + main.variant.toLowerCase() + ' trend') : 'No price listed'}</div>
+      ${via ? `<div class="small">Found by ${esc(via)}${photo ? ' · <a href="#" id="notIt">not this card?</a>' : ''}</div>` : ''}
     </div></div>
     <div class="sec"><h3>Prices</h3>${rows.length ? `<div class="tw"><table><tr><th>Source</th><th>Variant</th><th class="n">Market</th><th class="n">Low</th><th class="n">≈ £</th></tr>${rows.map(r => `<tr><td>${esc(r.src)}</td><td>${esc(r.variant)}</td><td class="n">${money(r.trend, r.cur)}</td><td class="n">${money(r.low, r.cur)}</td><td class="n"><b>${gbp(r.gbp)}</b></td></tr>`).join('')}</table></div>
       <p class="small">Check whether your copy is normal, holo or reverse holo and read the matching row.${c.pricing?.cardmarket?.updated ? ' Cardmarket updated ' + esc(new Date(c.pricing.cardmarket.updated).toLocaleDateString('en-GB')) + '.' : ''}</p>` : '<p class="small">No marketplace prices for this card.</p>'}</div>
@@ -259,11 +398,14 @@ async function showCard(id, photo, cent) {
   </div>`;
   $('saveBtn').onclick = save;
   $('wrongBtn').onclick = () => { $('q').focus(); $('q').value = c.name; };
+  if ($('notIt')) $('notIt').onclick = ev => { ev.preventDefault(); if (lastChoices) renderChoices(...lastChoices); else { $('q').focus(); $('q').value = c.name; } };
   $('result').scrollIntoView({ behavior: 'smooth', block: 'start' });
   if (autoAdd) save();
 }
 
+let lastChoices = null;
 function renderChoices(list, photo, cent, parsed, name) {
+  lastChoices = [list, photo, cent, parsed, name];
   $('result').innerHTML = `<div class="res"><div class="sec" style="border:0"><h3>Which card is it? ${parsed ? 'Number ' + esc(parsed.text) : ''} ${name ? '· “' + esc(name) + '”' : ''}</h3>
     <div class="choices">${list.map(c => `<button data-id="${esc(c.id)}"><img src="${esc(c.image ? c.image + '/low.webp' : '')}" alt="" loading="lazy">${esc(c.name)}<span class="small">${esc(c.setName)}</span></button>`).join('')}</div></div></div>`;
   $('result').querySelectorAll('.choices button').forEach(b => b.onclick = () => showCard(b.dataset.id, photo, cent));
@@ -323,5 +465,10 @@ $('torchBtn').onclick = async () => {
   setTimeout(calibrate, 600);
 };
 
-renderList(); setsReady = loadSets(); loadRates();
+$('aiKey').addEventListener('change', e => { const v = e.target.value.trim(); if (v && !v.startsWith('••')) { aiKey = v; ls.set('ai-key', aiKey); if (!ai.on) { ai.on = true; ls.set('ai', ai); } } else if (!v) { aiKey = ''; ls.set('ai-key', ''); } showAi(); });
+$('aiOn').onchange = e => { ai.on = e.target.checked; ls.set('ai', ai); };
+$('aiAlways').onchange = e => { ai.always = e.target.checked; ls.set('ai', ai); };
+$('aiForget').onclick = () => { aiKey = ''; ls.set('ai-key', ''); ai.on = false; ls.set('ai', ai); showAi(); };
+
+renderList(); setsReady = loadSets(); loadRates().then(showAi); loadLibrary(); showAi();
 })();
