@@ -250,7 +250,7 @@ Reply with ONLY a JSON object: {"pick": "<id from the list or null>", "name": "<
   const r = await fetch('https://api.anthropic.com/v1/messages', {
     method: 'POST',
     headers: { 'content-type': 'application/json', 'x-api-key': aiKey, 'anthropic-version': '2023-06-01', 'anthropic-dangerous-direct-browser-access': 'true' },
-    body: JSON.stringify({ model: AI_MODEL, max_tokens: 300, messages: [{ role: 'user', content: [
+    body: JSON.stringify({ model: AI_MODEL, max_tokens: 1024, system: 'You identify Pokémon trading cards from photos. Reply with only a JSON object, no other text.', messages: [{ role: 'user', content: [
       { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: jpegB64 } },
       { type: 'text', text: prompt }] }] })
   });
@@ -261,10 +261,22 @@ Reply with ONLY a JSON object: {"pick": "<id from the list or null>", "name": "<
   }
   const u = j.usage || {};
   ai.scans++; ai.usd += (u.input_tokens || 0) * PRICE_IN + (u.output_tokens || 0) * PRICE_OUT; ls.set('ai', ai); showAi();
-  const text = (j.content || []).map(b => b.text || '').join('');
-  const m = text.match(/\{[\s\S]*\}/);
-  if (!m) throw new Error('The AI reply could not be read.');
-  return JSON.parse(m[0]);
+  const text = (j.content || []).filter(b => b.type === 'text').map(b => b.text || '').join('');
+  aiLast = text + (j.stop_reason ? `\n[stop: ${j.stop_reason}]` : '');
+  const got = parseAiJson(text);
+  if (!got) throw new Error(`The AI reply could not be read (${j.stop_reason || 'no reason given'}). It said: ${text.slice(0, 140) || '(nothing)'}`);
+  return got;
+}
+let aiLast = '';
+// the reply should be JSON, but cope with code fences, extra words or a cut-off ending
+function parseAiJson(text) {
+  const t = String(text || '').replace(/```(?:json)?/gi, '');
+  const a = t.indexOf('{'), b = t.lastIndexOf('}');
+  if (a >= 0 && b > a) { try { return JSON.parse(t.slice(a, b + 1)); } catch (e) { } }
+  const field = k => { const m = t.match(new RegExp('"' + k + '"\\s*:\\s*(null|"([^"]*)")')); return m ? (m[2] ?? null) : undefined; };
+  const name = field('name'), number = field('number'), pick = field('pick');
+  if (name === undefined && number === undefined && pick === undefined) return null;
+  return { pick: pick || null, name: name || '', number: number || null, set: field('set') || null };
 }
 
 function toFingerprint(canvas) {
@@ -321,7 +333,7 @@ async function capture(f) {
       const big = crop(card, 0, 0, card.width, card.height, Math.min(1, 900 / card.height)).toDataURL('image/jpeg', 0.85).split(',')[1];
       let r;
       try { r = await askAI(big, cands.slice(0, 8)); }
-      catch (err) { showErr(err.message); if (cands.length) renderChoices(cands.slice(0, 9), photo, cent, null, ''); return; }
+      catch (err) { showErr(err.message); $('dbgText').textContent += `\nAI raw: ${aiLast}`; if (cands.length) renderChoices(cands.slice(0, 9), photo, cent, null, ''); return; }
       $('dbgText').textContent += `\nAI: ${JSON.stringify(r)}`;
       if (r.pick && cands.some(c => c.id === r.pick)) return await showCard(r.pick, photo, cent, 'AI');
       setStatus('busy', 'Looking up prices…');
