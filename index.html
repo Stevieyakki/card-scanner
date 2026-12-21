@@ -17,6 +17,12 @@ button.red{background:var(--red);color:#fff}
 button:disabled{opacity:.5}
 .wrap{max-width:640px;margin:0 auto;padding:0 12px}
 header{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:12px 0}
+header .small{text-align:right}
+#aiBox{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:12px;margin:22px 0 0}
+#aiBox h2{font-size:18px;font-weight:800;margin-bottom:6px}
+#aiBox p{margin:6px 0}
+#aiBox input[type=password]{width:100%;min-height:46px;border-radius:12px;border:1px solid var(--line);background:var(--bg);color:var(--ink);padding:0 12px;font-size:16px;margin:6px 0}
+#aiBox a{color:var(--yel)}
 header h1{font-size:22px;font-weight:800}
 header .dot{width:10px;height:10px;border-radius:50%;background:var(--red);display:inline-block;margin-right:8px}
 
@@ -73,7 +79,7 @@ details{margin:8px 0;color:var(--soft);font-size:14px}
 </head>
 <body>
 <div class="wrap">
-  <header><h1><span class="dot"></span>Card scanner</h1><span class="small" id="ratesNote"></span></header>
+  <header><h1><span class="dot"></span>Card scanner</h1><span class="small"><span id="libNote">Loading card library…</span><br><span id="ratesNote"></span></span></header>
 
   <div id="stage">
     <video id="video" playsinline muted></video>
@@ -106,12 +112,22 @@ details{margin:8px 0;color:var(--soft);font-size:14px}
     <div class="ctrls"><button id="csvBtn">Export CSV</button><button id="clearBtn">Clear list</button></div>
   </div>
 
+  <section id="aiBox">
+    <h2>AI backup</h2>
+    <p class="small">Cards are matched by picture first, for free. When the match isn't sure, an AI can look at the photo instead. It costs roughly 10–20p per 1,000 cards, paid to Anthropic with your own API key. The key stays on this phone only.</p>
+    <input id="aiKey" type="password" autocomplete="off" placeholder="Paste your Anthropic API key (sk-ant-…)">
+    <label class="auto"><input type="checkbox" id="aiOn"> Use AI when the picture match isn't sure</label>
+    <label class="auto"><input type="checkbox" id="aiAlways"> Use AI for every card (more accurate, costs more)</label>
+    <p class="small" id="aiStats"></p>
+    <div class="ctrls"><button id="aiForget">Remove key from this phone</button></div>
+    <p class="small">Get a key at <a href="https://console.anthropic.com/settings/keys" target="_blank" rel="noopener">console.anthropic.com</a> (add a little credit under Billing first).</p>
+  </section>
+
   <details><summary>Debug</summary><canvas id="dbg" style="width:100%;background:#000;margin-top:8px"></canvas><pre id="dbgText" style="white-space:pre-wrap;font-size:12px"></pre></details>
 
-  <footer>Card data and prices from TCGdex (Cardmarket in euros, TCGplayer in US dollars), converted to pounds at today's rate. Centering is measured from the photo; corners, edges and surface still need checking by eye. Not affiliated with Nintendo or The Pokémon Company.</footer>
+  <footer>Card data and prices from TCGdex (Cardmarket in euros, TCGplayer in US dollars), converted to pounds at today's rate. Cards are identified by matching the photo against official card images, with optional AI help. Centering is measured from the photo; corners, edges and surface still need checking by eye. Not affiliated with Nintendo or The Pokémon Company.</footer>
 </div>
 
-<script src="https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js"></script>
 <script src="core.js"></script>
 <script src="app.js"></script>
 </body>
