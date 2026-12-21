@@ -415,6 +415,7 @@ async function showCard(id, photo, cent, via, picked) {
   const cg = C.centeringGrade(cent);
   const opts = variantOptions(c);
   current = { id: c.id, name: c.name, set: c.set?.name || '', number: `${c.localId}/${c.set?.cardCount?.official ?? '?'}`, value: opts[0].gbp ?? main?.gbp ?? null, variant: opts[0].label.replace(/ \(.*/, ''), img: c.image ? c.image + '/low.webp' : photo, centering: cg?.worst ?? null };
+  current.opts = opts.map(o => ({ label: o.label.replace(/ \(.*/, ''), gbp: o.gbp }));
   const ask = opts.length > 1;
   const img = c.image ? c.image + '/high.webp' : photo;
   const bar = (label, p) => p ? `<div class="bar"><span>${label}</span><div class="track"><i style="left:calc(${p[0]}% - 2px)"></i></div><b>${p[0]}/${p[1]}</b></div>` : `<div class="bar"><span>${label}</span><span class="small">not measured</span><span></span></div>`;
@@ -453,7 +454,7 @@ function pickType(o, guessed) {
   e.variant = o.label.replace(/ \(.*/, '') + (guessed ? ' (guessed)' : ''); e.value = o.gbp;
   if ($('bigPrice')) { $('bigPrice').textContent = gbp(o.gbp); $('priceNote').textContent = e.variant; }
   if ($('typeBox')) $('typeBox').querySelectorAll('button').forEach(b => { b.disabled = true; b.classList.toggle('on', b.textContent.startsWith(o.label)); });
-  if (lastSaved && savedFrom === e) { Object.assign(lastSaved, { variant: e.variant, value: e.value }); ls.set('scans-v1', scans); renderList(); }
+  if (lastSaved && savedFrom === e) { Object.assign(lastSaved, { variant: e.variant, value: e.value, opts: e.opts }); ls.set('scans-v1', scans); renderList(); }
   else if (current === e && autoAddAfterType) save();
 }
 
@@ -497,7 +498,7 @@ $('searchForm').addEventListener('submit', async e => {
 // ---------- collection ----------
 let current = null, autoAdd = ls.get('autoAdd2', true), lastSaved = null;
 // label, styles and Needs checking section are added here so the page itself needs no change
-document.head.insertAdjacentHTML('beforeend', '<style>.types{display:grid;gap:8px}.types button{display:flex;justify-content:space-between;align-items:center;text-align:left;background:var(--bg);border:2px solid var(--line)}.types button.on{border-color:var(--yel);opacity:1}.types button:disabled:not(.on){opacity:.4}</style>');
+document.head.insertAdjacentHTML('beforeend', '<style>.types{display:grid;gap:8px}.types button{display:flex;justify-content:space-between;align-items:center;text-align:left;background:var(--bg);border:2px solid var(--line)}.types button.on{border-color:var(--yel);opacity:1}.types button:disabled:not(.on){opacity:.4}.tsel{display:block;margin-top:4px;max-width:100%;min-height:36px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--ink);font-size:14px;padding:0 6px}</style>');
 $('autoAdd').parentNode.lastChild.textContent = ' Add matched cards to the list automatically';
 $('coll').insertAdjacentHTML('beforebegin', '<div id="unsureBox" style="display:none"><div class="chd"><h2>Needs checking</h2><span class="small" id="unsureCount"></span></div><p class="small">Cards the scanner wasn\'t sure about. Tap one to pick the right card.</p><div id="unsureList"></div></div>');
 let unsure = ls.get('unsure-v1', []);
@@ -564,11 +565,32 @@ function save() {
 function renderList() {
   const L = $('list');
   if (!scans.length) { L.innerHTML = '<p class="small">Cards you add appear here with a running total.</p>'; $('total').innerHTML = ''; return; }
-  L.innerHTML = scans.map((s, i) => `<div class="item"><img src="${esc(s.img)}" alt=""><div><b>${esc(s.name)}</b><span class="small">${esc(s.set)} · ${esc(s.number)}${s.variant ? ' · ' + esc(s.variant) : ''}</span></div><b>${gbp(s.value)}</b><button class="del" data-i="${i}" aria-label="Remove">×</button></div>`).join('');
+  L.innerHTML = scans.map((s, i) => `<div class="item"><img src="${esc(s.img)}" alt=""><div><b>${esc(s.name)}</b><span class="small">${esc(s.set)} · ${esc(s.number)}</span>${typePicker(s, i)}</div><b>${gbp(s.value)}</b><button class="del" data-i="${i}" aria-label="Remove">×</button></div>`).join('');
   const t = scans.reduce((a, s) => a + (s.value || 0), 0);
   $('total').innerHTML = `<b>${gbp(t)}</b><span class="small">${scans.length} card${scans.length > 1 ? 's' : ''}</span>`;
 }
 $('list').addEventListener('click', e => { const b = e.target.closest('.del'); if (!b) return; scans.splice(+b.dataset.i, 1); ls.set('scans-v1', scans); renderList(); });
+
+// type dropdown in the list: changing it updates the card's value and the total
+function typePicker(s, i) {
+  if (!s.opts) return `<select class="tsel" data-i="${i}" data-load="1"><option>${esc(s.variant || 'Type')}</option><option value="load">Change type…</option></select>`;
+  const cur = /\(guessed\)/.test(s.variant || '') ? null : s.variant;
+  const opts = s.opts.map((o, k) => `<option value="${k}"${o.label === cur ? ' selected' : ''}>${esc(o.label)}${o.gbp != null ? ' · ' + esc(gbp(o.gbp)) : ''}</option>`).join('');
+  return `<select class="tsel" data-i="${i}">${/\(guessed\)/.test(s.variant || '') ? `<option value="" selected>${esc(s.variant)}</option>` : ''}${opts}</select>`;
+}
+$('list').addEventListener('change', async e => {
+  const sel = e.target.closest('.tsel'); if (!sel) return;
+  const s = scans[+sel.dataset.i]; if (!s) return;
+  if (sel.dataset.load) { // older entries: fetch the card's versions once
+    sel.disabled = true;
+    try { const c = await getJSON(`${API}/cards/${encodeURIComponent(s.id)}`); s.opts = variantOptions(c).map(o => ({ label: o.label.replace(/ \(.*/, ''), gbp: o.gbp })); ls.set('scans-v1', scans); }
+    catch (err) { showErr('Could not load the types for that card. Check your internet connection.'); }
+    renderList(); return;
+  }
+  if (sel.value === '') return;
+  const o = s.opts[+sel.value]; s.variant = o.label; s.value = o.gbp;
+  ls.set('scans-v1', scans); renderList();
+});
 $('clearBtn').onclick = () => { if (!scans.length) return; const b = $('clearBtn'); if (b.dataset.sure) { scans = []; ls.set('scans-v1', scans); renderList(); b.textContent = 'Clear list'; delete b.dataset.sure; } else { b.textContent = 'Tap again to clear'; b.dataset.sure = 1; setTimeout(() => { b.textContent = 'Clear list'; delete b.dataset.sure; }, 3000); } };
 $('csvBtn').onclick = () => {
   const q = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
