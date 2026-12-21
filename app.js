@@ -186,7 +186,7 @@ function tick() {
   const f = grab(); if (!f) return;
   const now = performance.now();
   const ev = det.feed(f.tg, now);
-  if (det.state === 'empty') { medBase = f.mg; setStatus('empty', 'Ready: slide a card in'); if (pending) parkPending(); }
+  if (det.state === 'empty') { medBase = f.mg; setStatus('empty', 'Ready: slide a card in'); if (pending) parkPending(); if (awaitType) pickType(awaitType.opts[0], true); }
   else if (det.state === 'moving') setStatus('moving', 'Card moving…');
   else if (det.state === 'settling') setStatus('settling', 'Hold still…');
   else if (det.state === 'done' && !ev) setStatus('empty', 'Done: take the card out for the next one');
@@ -328,6 +328,7 @@ async function capture(f) {
     const photo = crop(card, 0, 0, card.width, card.height, 240 / card.width).toDataURL('image/jpeg', 0.7);
     lastBig = crop(card, 0, 0, card.width, card.height, Math.min(1, 900 / card.height)).toDataURL('image/jpeg', 0.85).split(',')[1];
     if (pending) parkPending();
+    if (awaitType) pickType(awaitType.opts[0], true);
 
     if (confident && !ai.always) { setStatus('busy', 'Looking up prices…'); return await showCard(matched.id, photo, cent, 'picture match'); }
 
@@ -387,6 +388,24 @@ async function lookup({ parsed, name, photo, cent, via }) {
   renderChoices(list.slice(0, 12), photo, cent, parsed, name, !!via);
 }
 
+// The versions a card comes in, each with its price in pounds. TCGdex's variant flags are incomplete,
+// so a TCGplayer price for a version also counts as proof that it exists.
+function variantOptions(c) {
+  const v = c.variants || {}, cm = c.pricing?.cardmarket || {}, tp = c.pricing?.tcgplayer || {};
+  const eur = x => (typeof x === 'number' && x > 0) ? x * rates.EUR : null;
+  const usd = o => (o && typeof o.marketPrice === 'number') ? o.marketPrice * rates.USD : (o && typeof o.midPrice === 'number') ? o.midPrice * rates.USD : null;
+  const hasNormal = v.normal || tp.normal, hasHolo = v.holo || tp.holofoil || tp['unlimited-holofoil'];
+  const opts = [];
+  if (hasNormal) opts.push({ key: 'normal', label: 'Normal', gbp: eur(cm.trend) ?? usd(tp.normal) });
+  if (hasHolo) opts.push({ key: 'holo', label: 'Holo (shiny picture)', gbp: (!hasNormal ? eur(cm.trend) : null) ?? usd(tp.holofoil || tp['unlimited-holofoil']) });
+  if (v.reverse || tp['reverse-holofoil']) opts.push({ key: 'reverse', label: 'Reverse holo (shiny border)', gbp: eur(cm['trend-holo']) ?? usd(tp['reverse-holofoil']) });
+  const fe = tp['1st-edition-holofoil'] || tp['1st-edition-normal'] || tp['1st-edition'];
+  if (v.firstEdition || fe) opts.push({ key: 'first', label: '1st Edition (stamp left of picture)', gbp: usd(fe) });
+  if (!opts.length) opts.push({ key: 'normal', label: 'Normal', gbp: eur(cm.trend ?? cm.avg) ?? usd(Object.values(tp).find(o => o && typeof o === 'object')) });
+  return opts;
+}
+let awaitType = null; // a shown card whose version hasn't been picked yet
+
 async function showCard(id, photo, cent, via, picked) {
   let c;
   try { c = await getJSON(`${API}/cards/${encodeURIComponent(id)}`); }
@@ -394,17 +413,20 @@ async function showCard(id, photo, cent, via, picked) {
   const rows = C.summarisePrices(c.pricing, rates) || [];
   const main = rows.find(r => r.src === 'Cardmarket' && r.gbp != null) || rows.find(r => r.gbp != null);
   const cg = C.centeringGrade(cent);
-  current = { id: c.id, name: c.name, set: c.set?.name || '', number: `${c.localId}/${c.set?.cardCount?.official ?? '?'}`, value: main?.gbp ?? null, img: c.image ? c.image + '/low.webp' : photo, centering: cg?.worst ?? null };
+  const opts = variantOptions(c);
+  current = { id: c.id, name: c.name, set: c.set?.name || '', number: `${c.localId}/${c.set?.cardCount?.official ?? '?'}`, value: opts[0].gbp ?? main?.gbp ?? null, variant: opts[0].label.replace(/ \(.*/, ''), img: c.image ? c.image + '/low.webp' : photo, centering: cg?.worst ?? null };
+  const ask = opts.length > 1;
   const img = c.image ? c.image + '/high.webp' : photo;
   const bar = (label, p) => p ? `<div class="bar"><span>${label}</span><div class="track"><i style="left:calc(${p[0]}% - 2px)"></i></div><b>${p[0]}/${p[1]}</b></div>` : `<div class="bar"><span>${label}</span><span class="small">not measured</span><span></span></div>`;
   $('result').innerHTML = `<div class="res">
     <div class="top"><img class="card" src="${esc(img)}" alt="${esc(c.name)}"><div>
       <h2>${esc(c.name)}</h2>
       <div class="meta">${esc(c.set?.name || '')} · ${esc(c.localId)}/${esc(c.set?.cardCount?.official ?? '?')}${c.rarity ? ' · ' + esc(c.rarity) : ''}</div>
-      <div class="big">${gbp(main?.gbp)}</div>
-      <div class="small">${main ? esc(main.src + ' ' + main.variant.toLowerCase() + ' trend') : 'No price listed'}</div>
+      <div class="big" id="bigPrice">${ask ? '?' : gbp(current.value)}</div>
+      <div class="small" id="priceNote">${ask ? 'Pick the type below' : esc(current.variant)}</div>
       ${via ? `<div class="small">Found by ${esc(via)}${photo ? ' · <a href="#" id="notIt">not this card?</a>' : ''}</div>` : ''}
     </div></div>
+    ${ask ? `<div class="sec" id="typeBox"><h3>What type is it?</h3><div class="types">${opts.map((o, i) => `<button data-i="${i}">${esc(o.label)}<span class="small">${gbp(o.gbp)}</span></button>`).join('')}</div></div>` : ''}
     <div class="sec"><h3>Prices</h3>${rows.length ? `<div class="tw"><table><tr><th>Source</th><th>Variant</th><th class="n">Market</th><th class="n">Low</th><th class="n">≈ £</th></tr>${rows.map(r => `<tr><td>${esc(r.src)}</td><td>${esc(r.variant)}</td><td class="n">${money(r.trend, r.cur)}</td><td class="n">${money(r.low, r.cur)}</td><td class="n"><b>${gbp(r.gbp)}</b></td></tr>`).join('')}</table></div>
       <p class="small">Check whether your copy is normal, holo or reverse holo and read the matching row.${c.pricing?.cardmarket?.updated ? ' Cardmarket updated ' + esc(new Date(c.pricing.cardmarket.updated).toLocaleDateString('en-GB')) + '.' : ''}</p>` : '<p class="small">No marketplace prices for this card.</p>'}</div>
     <div class="sec"><h3>Centering (front)</h3>${cent ? bar('Left/right', cent.lr) + bar('Top/bottom', cent.tb) + `<p class="small"><b>${esc(cg.label)}</b>. Corners, edges and surface need checking by eye.</p>` : '<p class="small">Borders couldn\'t be measured (full-art cards have none). Check centering by eye.</p>'}</div>
@@ -412,12 +434,27 @@ async function showCard(id, photo, cent, via, picked) {
     <div id="fakeOut"></div>
   </div>`;
   $('saveBtn').onclick = () => current ? save() : undoSave();
+  awaitType = ask ? { opts, entry: current } : null;
+  if (ask) $('typeBox').querySelectorAll('button').forEach(b => b.onclick = () => pickType(opts[+b.dataset.i], false));
   if ($('fakeBtn')) { const big = lastBig, off = c.image ? c.image + '/high.webp' : null, nm = c.name; $('fakeBtn').onclick = () => fakeCheck(big, off, nm); }
   $('wrongBtn').onclick = () => { $('q').focus(); $('q').value = c.name; };
   if ($('notIt')) $('notIt').onclick = ev => { ev.preventDefault(); if (lastChoices) renderChoices(...lastChoices); else { $('q').focus(); $('q').value = c.name; } };
   $('result').scrollIntoView({ behavior: 'smooth', block: 'start' });
   if (pending && pending.photo === photo) { resolvePending(); }
-  if (autoAdd && (via || picked) && photo) save();
+  if (autoAdd && (via || picked) && photo && !ask) save();
+  if (ask) { autoAddAfterType = !!(autoAdd && (via || picked) && photo); }
+}
+let autoAddAfterType = false, savedFrom = null;
+
+// set the version (and its price); saves it if auto-add is on, or updates it if it's already in the list
+function pickType(o, guessed) {
+  if (!awaitType) return;
+  const e = awaitType.entry; awaitType = null;
+  e.variant = o.label.replace(/ \(.*/, '') + (guessed ? ' (guessed)' : ''); e.value = o.gbp;
+  if ($('bigPrice')) { $('bigPrice').textContent = gbp(o.gbp); $('priceNote').textContent = e.variant; }
+  if ($('typeBox')) $('typeBox').querySelectorAll('button').forEach(b => { b.disabled = true; b.classList.toggle('on', b.textContent.startsWith(o.label)); });
+  if (lastSaved && savedFrom === e) { Object.assign(lastSaved, { variant: e.variant, value: e.value }); ls.set('scans-v1', scans); renderList(); }
+  else if (current === e && autoAddAfterType) save();
 }
 
 let lastChoices = null;
@@ -459,7 +496,8 @@ $('searchForm').addEventListener('submit', async e => {
 
 // ---------- collection ----------
 let current = null, autoAdd = ls.get('autoAdd2', true), lastSaved = null;
-// label and Needs checking section are added here so the page itself needs no change
+// label, styles and Needs checking section are added here so the page itself needs no change
+document.head.insertAdjacentHTML('beforeend', '<style>.types{display:grid;gap:8px}.types button{display:flex;justify-content:space-between;align-items:center;text-align:left;background:var(--bg);border:2px solid var(--line)}.types button.on{border-color:var(--yel);opacity:1}.types button:disabled:not(.on){opacity:.4}</style>');
 $('autoAdd').parentNode.lastChild.textContent = ' Add matched cards to the list automatically';
 $('coll').insertAdjacentHTML('beforebegin', '<div id="unsureBox" style="display:none"><div class="chd"><h2>Needs checking</h2><span class="small" id="unsureCount"></span></div><p class="small">Cards the scanner wasn\'t sure about. Tap one to pick the right card.</p><div id="unsureList"></div></div>');
 let unsure = ls.get('unsure-v1', []);
@@ -518,7 +556,7 @@ $('autoAdd').onchange = e => { autoAdd = e.target.checked; ls.set('autoAdd2', au
 let scans = ls.get('scans-v1', []);
 function save() {
   if (!current) return;
-  lastSaved = { ...current, at: Date.now() };
+  lastSaved = { ...current, at: Date.now() }; savedFrom = current;
   scans.unshift(lastSaved); ls.set('scans-v1', scans); renderList();
   const b = $('saveBtn'); if (b) { b.textContent = 'Added ✓ (tap to undo)'; }
   current = null;
@@ -526,7 +564,7 @@ function save() {
 function renderList() {
   const L = $('list');
   if (!scans.length) { L.innerHTML = '<p class="small">Cards you add appear here with a running total.</p>'; $('total').innerHTML = ''; return; }
-  L.innerHTML = scans.map((s, i) => `<div class="item"><img src="${esc(s.img)}" alt=""><div><b>${esc(s.name)}</b><span class="small">${esc(s.set)} · ${esc(s.number)}</span></div><b>${gbp(s.value)}</b><button class="del" data-i="${i}" aria-label="Remove">×</button></div>`).join('');
+  L.innerHTML = scans.map((s, i) => `<div class="item"><img src="${esc(s.img)}" alt=""><div><b>${esc(s.name)}</b><span class="small">${esc(s.set)} · ${esc(s.number)}${s.variant ? ' · ' + esc(s.variant) : ''}</span></div><b>${gbp(s.value)}</b><button class="del" data-i="${i}" aria-label="Remove">×</button></div>`).join('');
   const t = scans.reduce((a, s) => a + (s.value || 0), 0);
   $('total').innerHTML = `<b>${gbp(t)}</b><span class="small">${scans.length} card${scans.length > 1 ? 's' : ''}</span>`;
 }
@@ -534,7 +572,7 @@ $('list').addEventListener('click', e => { const b = e.target.closest('.del'); i
 $('clearBtn').onclick = () => { if (!scans.length) return; const b = $('clearBtn'); if (b.dataset.sure) { scans = []; ls.set('scans-v1', scans); renderList(); b.textContent = 'Clear list'; delete b.dataset.sure; } else { b.textContent = 'Tap again to clear'; b.dataset.sure = 1; setTimeout(() => { b.textContent = 'Clear list'; delete b.dataset.sure; }, 3000); } };
 $('csvBtn').onclick = () => {
   const q = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
-  const csv = ['Name,Set,Number,Value GBP,Centering worst %,Scanned'].concat(scans.map(s => [s.name, s.set, s.number, s.value?.toFixed(2) ?? '', s.centering ?? '', new Date(s.at).toLocaleString('en-GB')].map(q).join(','))).join('\n');
+  const csv = ['Name,Set,Number,Type,Value GBP,Centering worst %,Scanned'].concat(scans.map(s => [s.name, s.set, s.number, s.variant || '', s.value?.toFixed(2) ?? '', s.centering ?? '', new Date(s.at).toLocaleString('en-GB')].map(q).join(','))).join('\n');
   const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' })); a.download = 'pokemon-cards.csv'; a.click();
 };
 
