@@ -130,6 +130,7 @@ const det = C.makeDetector();
 const tiny = document.createElement('canvas'), tctx = tiny.getContext('2d', { willReadFrequently: true });
 const med = document.createElement('canvas'), mctx = med.getContext('2d', { willReadFrequently: true });
 let medBase = null, busy = false, loopTimer = null;
+let lastBig = null, pending = null; // pending: a scan waiting for the person to pick a card
 
 async function startCamera() {
   hideErr();
@@ -185,7 +186,7 @@ function tick() {
   const f = grab(); if (!f) return;
   const now = performance.now();
   const ev = det.feed(f.tg, now);
-  if (det.state === 'empty') { medBase = f.mg; setStatus('empty', 'Ready: slide a card in'); }
+  if (det.state === 'empty') { medBase = f.mg; setStatus('empty', 'Ready: slide a card in'); if (pending) parkPending(); }
   else if (det.state === 'moving') setStatus('moving', 'Card moving…');
   else if (det.state === 'settling') setStatus('settling', 'Hold still…');
   else if (det.state === 'done' && !ev) setStatus('empty', 'Done: take the card out for the next one');
@@ -325,21 +326,22 @@ async function capture(f) {
       $('dbgText').textContent = `best: ${cands.slice(0, 5).map(c => `${c.id} ${c.name} ${c.score.toFixed(1)}`).join('\n')}\nconfident: ${confident}\ncentering: ${JSON.stringify(cent)}`;
     }
     const photo = crop(card, 0, 0, card.width, card.height, 240 / card.width).toDataURL('image/jpeg', 0.7);
+    lastBig = crop(card, 0, 0, card.width, card.height, Math.min(1, 900 / card.height)).toDataURL('image/jpeg', 0.85).split(',')[1];
+    if (pending) parkPending();
 
     if (confident && !ai.always) { setStatus('busy', 'Looking up prices…'); return await showCard(matched.id, photo, cent, 'picture match'); }
 
     if (aiReady()) {
       setStatus('busy', 'Asking the AI…');
-      const big = crop(card, 0, 0, card.width, card.height, Math.min(1, 900 / card.height)).toDataURL('image/jpeg', 0.85).split(',')[1];
       let r;
-      try { r = await askAI(big, cands.slice(0, 8)); }
-      catch (err) { showErr(err.message); $('dbgText').textContent += `\nAI raw: ${aiLast}`; if (cands.length) renderChoices(cands.slice(0, 9), photo, cent, null, ''); return; }
+      try { r = await askAI(lastBig, cands.slice(0, 8)); }
+      catch (err) { showErr(err.message); $('dbgText').textContent += `\nAI raw: ${aiLast}`; if (cands.length) renderChoices(cands.slice(0, 9), photo, cent, null, '', true); return; }
       $('dbgText').textContent += `\nAI: ${JSON.stringify(r)}`;
       if (r.pick && cands.some(c => c.id === r.pick)) return await showCard(r.pick, photo, cent, 'AI');
       setStatus('busy', 'Looking up prices…');
       return await lookup({ parsed: r.number ? C.parseNumber(String(r.number)) : null, name: C.cleanName(r.name || ''), photo, cent, via: 'AI' });
     }
-    if (cands.length) { renderChoices(cands.slice(0, 9), photo, cent, null, ''); return; }
+    if (cands.length) { renderChoices(cands.slice(0, 9), photo, cent, null, '', true); return; }
     renderFail(photo, null, '');
   } catch (e) {
     console.error(e); showErr('Something went wrong reading that card. Try again, or type the name below.');
@@ -382,10 +384,10 @@ async function lookup({ parsed, name, photo, cent, via }) {
   if (!cards.length) { renderFail(photo, parsed, name); return; }
   const { list, confident } = C.rankCandidates(cards, sets, parsed, name);
   if (confident) return showCard(list[0].id, photo, cent, via);
-  renderChoices(list.slice(0, 12), photo, cent, parsed, name);
+  renderChoices(list.slice(0, 12), photo, cent, parsed, name, !!via);
 }
 
-async function showCard(id, photo, cent, via) {
+async function showCard(id, photo, cent, via, picked) {
   let c;
   try { c = await getJSON(`${API}/cards/${encodeURIComponent(id)}`); }
   catch (e) { showErr('Could not load that card. Try again.'); return; }
@@ -406,21 +408,38 @@ async function showCard(id, photo, cent, via) {
     <div class="sec"><h3>Prices</h3>${rows.length ? `<div class="tw"><table><tr><th>Source</th><th>Variant</th><th class="n">Market</th><th class="n">Low</th><th class="n">≈ £</th></tr>${rows.map(r => `<tr><td>${esc(r.src)}</td><td>${esc(r.variant)}</td><td class="n">${money(r.trend, r.cur)}</td><td class="n">${money(r.low, r.cur)}</td><td class="n"><b>${gbp(r.gbp)}</b></td></tr>`).join('')}</table></div>
       <p class="small">Check whether your copy is normal, holo or reverse holo and read the matching row.${c.pricing?.cardmarket?.updated ? ' Cardmarket updated ' + esc(new Date(c.pricing.cardmarket.updated).toLocaleDateString('en-GB')) + '.' : ''}</p>` : '<p class="small">No marketplace prices for this card.</p>'}</div>
     <div class="sec"><h3>Centering (front)</h3>${cent ? bar('Left/right', cent.lr) + bar('Top/bottom', cent.tb) + `<p class="small"><b>${esc(cg.label)}</b>. Corners, edges and surface need checking by eye.</p>` : '<p class="small">Borders couldn\'t be measured (full-art cards have none). Check centering by eye.</p>'}</div>
-    <div class="row"><button class="red" id="saveBtn">Add to list</button><button id="wrongBtn">Wrong card?</button></div>
+    <div class="row"><button class="red" id="saveBtn">Add to list</button><button id="wrongBtn">Wrong card?</button>${photo && aiKey && lastBig ? '<button id="fakeBtn">Check for signs of a fake</button>' : ''}</div>
+    <div id="fakeOut"></div>
   </div>`;
-  $('saveBtn').onclick = save;
+  $('saveBtn').onclick = () => current ? save() : undoSave();
+  if ($('fakeBtn')) { const big = lastBig, off = c.image ? c.image + '/high.webp' : null, nm = c.name; $('fakeBtn').onclick = () => fakeCheck(big, off, nm); }
   $('wrongBtn').onclick = () => { $('q').focus(); $('q').value = c.name; };
   if ($('notIt')) $('notIt').onclick = ev => { ev.preventDefault(); if (lastChoices) renderChoices(...lastChoices); else { $('q').focus(); $('q').value = c.name; } };
   $('result').scrollIntoView({ behavior: 'smooth', block: 'start' });
-  if (autoAdd) save();
+  if (pending && pending.photo === photo) { resolvePending(); }
+  if (autoAdd && (via || picked) && photo) save();
 }
 
 let lastChoices = null;
-function renderChoices(list, photo, cent, parsed, name) {
-  lastChoices = [list, photo, cent, parsed, name];
+function renderChoices(list, photo, cent, parsed, name, fromScan, unsureAt) {
+  lastChoices = [list, photo, cent, parsed, name, fromScan, unsureAt];
+  if (fromScan && photo && !unsureAt) pending = { photo, cent, big: lastBig, cands: list.slice(0, 9).map(c => ({ id: c.id, name: c.name, image: c.image, setName: c.setName })) };
   $('result').innerHTML = `<div class="res"><div class="sec" style="border:0"><h3>Which card is it? ${parsed ? 'Number ' + esc(parsed.text) : ''} ${name ? '· “' + esc(name) + '”' : ''}</h3>
-    <div class="choices">${list.map(c => `<button data-id="${esc(c.id)}"><img src="${esc(c.image ? c.image + '/low.webp' : '')}" alt="" loading="lazy">${esc(c.name)}<span class="small">${esc(c.setName)}</span></button>`).join('')}</div></div></div>`;
-  $('result').querySelectorAll('.choices button').forEach(b => b.onclick = () => showCard(b.dataset.id, photo, cent));
+    <div class="choices">${list.map(c => `<button data-id="${esc(c.id)}"><img src="${esc(c.image ? c.image + '/low.webp' : '')}" alt="" loading="lazy">${esc(c.name)}<span class="small">${esc(c.setName)}</span></button>`).join('')}</div>
+    ${photo ? `<div class="row" style="border:0;padding:12px 0 0">${aiKey && (pending?.big || unsureAt) ? '<button id="noneAi">None of these: ask the AI</button>' : ''}<button id="noneSearch">None of these: search</button></div>
+    <p class="small">${unsureAt ? 'Saved from an earlier scan.' : 'Take the card out to save it to Needs checking and carry on.'}</p>` : ''}</div></div>`;
+  $('result').querySelectorAll('.choices button').forEach(b => b.onclick = () => { if (unsureAt) dropUnsure(unsureAt); showCard(b.dataset.id, photo, cent, null, true); });
+  if ($('noneSearch')) $('noneSearch').onclick = () => { $('q').focus(); $('q').scrollIntoView({ behavior: 'smooth', block: 'center' }); };
+  if ($('noneAi')) $('noneAi').onclick = async () => {
+    const big = unsureAt ? (unsure.find(u => u.at === unsureAt) || {}).big : pending?.big;
+    if (!big) { showErr('The photo for this card is no longer available. Slide it in again.'); return; }
+    $('noneAi').disabled = true; $('noneAi').textContent = 'Asking the AI…';
+    try {
+      const r = await askAI(big, []);
+      if (unsureAt) dropUnsure(unsureAt);
+      await lookup({ parsed: r.number ? C.parseNumber(String(r.number)) : null, name: C.cleanName(r.name || ''), photo, cent, via: 'AI' });
+    } catch (err) { showErr(err.message); $('noneAi').disabled = false; $('noneAi').textContent = 'None of these: ask the AI'; }
+  };
   $('result').scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
 
@@ -435,18 +454,73 @@ $('searchForm').addEventListener('submit', async e => {
   const parsed = C.parseNumber(q) || (/^\d{1,3}$/.test(q) ? { number: q, prefix: '', total: null, text: q } : null);
   const name = C.cleanName(q.replace(/[A-Z]{0,4}\d+\s*\/\s*[A-Z]{0,4}\d+/i, '').replace(/^\d+$/, ''));
   $('q').blur();
-  await lookup({ parsed, name, photo: '', cent: null });
+  await lookup({ parsed, name, photo: pending ? pending.photo : '', cent: pending ? pending.cent : null, via: pending ? 'search' : undefined });
 });
 
 // ---------- collection ----------
-let current = null, autoAdd = ls.get('autoAdd', false);
+let current = null, autoAdd = ls.get('autoAdd2', true), lastSaved = null;
+// label and Needs checking section are added here so the page itself needs no change
+$('autoAdd').parentNode.lastChild.textContent = ' Add matched cards to the list automatically';
+$('coll').insertAdjacentHTML('beforebegin', '<div id="unsureBox" style="display:none"><div class="chd"><h2>Needs checking</h2><span class="small" id="unsureCount"></span></div><p class="small">Cards the scanner wasn\'t sure about. Tap one to pick the right card.</p><div id="unsureList"></div></div>');
+let unsure = ls.get('unsure-v1', []);
+function saveUnsure() { ls.set('unsure-v1', unsure.map(u => ({ ...u, big: undefined }))); }
+function renderUnsure() {
+  $('unsureBox').style.display = unsure.length ? 'block' : 'none';
+  $('unsureCount').textContent = unsure.length + ' card' + (unsure.length === 1 ? '' : 's');
+  $('unsureList').innerHTML = unsure.map(u => `<div class="item" data-at="${u.at}"><img src="${esc(u.photo)}" alt=""><div><b>Not sure yet</b><span class="small">Best guess: ${esc(u.cands[0]?.name || '?')}</span></div><span></span><button class="del" data-at="${u.at}" aria-label="Remove">×</button></div>`).join('');
+}
+$('unsureList').addEventListener('click', e => {
+  const d = e.target.closest('.del'); if (d) { dropUnsure(+d.dataset.at); return; }
+  const it = e.target.closest('.item'); if (!it) return;
+  const u = unsure.find(x => x.at === +it.dataset.at); if (!u) return;
+  renderChoices(u.cands, u.photo, u.cent, null, '', true, u.at);
+});
+function parkPending() {
+  const p = pending; pending = null;
+  unsure.unshift({ at: Date.now(), photo: p.photo, cent: p.cent, cands: p.cands, big: p.big }); saveUnsure(); renderUnsure();
+  $('result').innerHTML = '<p class="small">That card went to Needs checking, below.</p>';
+}
+function resolvePending() { pending = null; }
+function dropUnsure(at) { unsure = unsure.filter(u => u.at !== at); saveUnsure(); renderUnsure(); }
+function undoSave() {
+  if (!lastSaved) return;
+  const i = scans.indexOf(lastSaved); if (i >= 0) { scans.splice(i, 1); ls.set('scans-v1', scans); renderList(); }
+  current = lastSaved; lastSaved = null;
+  const b = $('saveBtn'); if (b) { b.textContent = 'Add to list'; }
+}
+
+async function fakeCheck(big, officialUrl, name) {
+  const out = $('fakeOut'), btn = $('fakeBtn');
+  if (!big || !officialUrl) { out.innerHTML = '<p class="small sec">No official picture to compare with.</p>'; return; }
+  btn.disabled = true; btn.textContent = 'Checking…';
+  const prompt = `The first image is a photo of a Pokémon card someone owns. The second is the official image of ${name}. Compare them for signs that the photographed card is counterfeit: colours or saturation that are off, wrong or blurry fonts, spelling mistakes, wrong energy symbols or set symbol, wrong border widths, missing or wrong holo pattern, fuzzy or pixelated printing, wrong card layout. Allow for photo lighting, glare and slight blur, and for genuine reprints or reverse holo versions. Reply with ONLY a JSON object: {"verdict": "no obvious signs" | "some concerns" | "likely fake" | "can't tell", "reasons": ["short reason", ...]}`;
+  try {
+    const r = await fetch('https://api.anthropic.com/v1/messages', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-api-key': aiKey, 'anthropic-version': '2023-06-01', 'anthropic-dangerous-direct-browser-access': 'true' },
+      body: JSON.stringify({ model: AI_MODEL, max_tokens: 1024, system: 'You check trading cards for signs of counterfeiting. Reply with only a JSON object, no other text.', messages: [{ role: 'user', content: [
+        { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: big } },
+        { type: 'image', source: { type: 'url', url: officialUrl } },
+        { type: 'text', text: prompt }] }] })
+    });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(j?.error?.message || ('error ' + r.status));
+    const u = j.usage || {}; ai.scans++; ai.usd += (u.input_tokens || 0) * PRICE_IN + (u.output_tokens || 0) * PRICE_OUT; ls.set('ai', ai); showAi();
+    const text = (j.content || []).filter(b => b.type === 'text').map(b => b.text || '').join('');
+    const t = text.replace(/```(?:json)?/gi, ''), a1 = t.indexOf('{'), b1 = t.lastIndexOf('}');
+    const v = JSON.parse(t.slice(a1, b1 + 1));
+    out.innerHTML = `<div class="sec"><h3>Fake check</h3><p><b>${esc(v.verdict || "can't tell")}</b></p>${(v.reasons || []).length ? `<ul class="small">${v.reasons.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}<p class="small">This only compares the photo with the official image, so it can miss good fakes and can be fooled by glare. For a card worth real money, also check the back's blue against a card you know is real, shine a phone torch through it (real cards have a dark core layer), and feel the finish, or get it graded.</p></div>`;
+  } catch (err) { out.innerHTML = `<p class="small sec">Fake check failed: ${esc(err.message)}</p>`; }
+  btn.disabled = false; btn.textContent = 'Check for signs of a fake';
+}
 $('autoAdd').checked = autoAdd;
-$('autoAdd').onchange = e => { autoAdd = e.target.checked; ls.set('autoAdd', autoAdd); };
+$('autoAdd').onchange = e => { autoAdd = e.target.checked; ls.set('autoAdd2', autoAdd); };
 let scans = ls.get('scans-v1', []);
 function save() {
   if (!current) return;
-  scans.unshift({ ...current, at: Date.now() }); ls.set('scans-v1', scans); renderList();
-  const b = $('saveBtn'); if (b) { b.textContent = 'Added ✓'; b.disabled = true; }
+  lastSaved = { ...current, at: Date.now() };
+  scans.unshift(lastSaved); ls.set('scans-v1', scans); renderList();
+  const b = $('saveBtn'); if (b) { b.textContent = 'Added ✓ (tap to undo)'; }
   current = null;
 }
 function renderList() {
@@ -482,5 +556,5 @@ $('aiOn').onchange = e => { ai.on = e.target.checked; ls.set('ai', ai); };
 $('aiAlways').onchange = e => { ai.always = e.target.checked; ls.set('ai', ai); };
 $('aiForget').onclick = () => { aiKey = ''; ls.set('ai-key', ''); ai.on = false; ls.set('ai', ai); showAi(); };
 
-renderList(); setsReady = loadSets(); loadRates().then(showAi); loadLibrary(); showAi();
+renderList(); renderUnsure(); setsReady = loadSets(); loadRates().then(showAi); loadLibrary(); showAi();
 })();
