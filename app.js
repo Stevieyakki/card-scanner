@@ -16,7 +16,7 @@ const ls = {
 };
 
 // ---------- reference data ----------
-let sets = new Map();
+let sets = new Map(), setsReady = null;
 async function loadSets() {
   const cached = ls.get('tcgdex-sets', null);
   if (cached && Date.now() - cached.at < 3 * 864e5) { sets = new Map(cached.list.map(s => [s.id, s])); return; }
@@ -33,7 +33,7 @@ async function loadRates() {
   const cached = ls.get('fx', null);
   if (cached && Date.now() - cached.at < 864e5) { rates = cached.rates; showRates(); return; }
   try {
-    const r = await fetch('https://api.frankfurter.app/latest?from=GBP&to=EUR,USD'); const j = await r.json();
+    const r = await fetch('https://api.frankfurter.dev/v1/latest?base=GBP&symbols=EUR,USD'); const j = await r.json();
     rates = { EUR: 1 / j.rates.EUR, USD: 1 / j.rates.USD, date: j.date };
     ls.set('fx', { at: Date.now(), rates });
   } catch (e) { }
@@ -208,10 +208,20 @@ async function lookup({ parsed, name, photo, cent }) {
   let cards = [];
   try {
     if (parsed) {
-      for (const v of C.localIdVariants(parsed)) {
-        const j = await getJSON(`${API}/cards?localId=eq:${encodeURIComponent(v)}`);
-        cards.push(...j);
-        if (cards.length) break;
+      await setsReady;
+      const vars = C.localIdVariants(parsed);
+      // sets whose printed total matches, e.g. the 102 in 4/102; then fetch that exact card from each
+      const cand = parsed.total ? [...sets.values()].filter(s => s.official === parsed.total || s.total === parsed.total) : [];
+      if (cand.length && cand.length <= 30) {
+        const got = await Promise.all(cand.flatMap(s => vars.map(v =>
+          fetch(`${API}/cards/${encodeURIComponent(s.id + '-' + v)}`).then(r => r.ok ? r.json() : null).catch(() => null))));
+        const seen = new Set();
+        for (const c of got) if (c && c.id && !seen.has(c.id)) { seen.add(c.id); cards.push({ id: c.id, localId: c.localId, name: c.name, image: c.image }); }
+      }
+      if (!cards.length) { // no set total to go on: every card with this number, exact matches only
+        const n = String(parseInt(parsed.number, 10));
+        const j = await getJSON(`${API}/cards?localId=${encodeURIComponent(vars[vars.length - 1])}`);
+        cards = j.filter(c => c && c.localId && (vars.includes(c.localId) || (!parsed.prefix && String(parseInt(c.localId, 10)) === n && /^\d+$/.test(c.localId))));
       }
     }
     if (!cards.length && name && name.length >= 3) {
@@ -313,5 +323,5 @@ $('torchBtn').onclick = async () => {
   setTimeout(calibrate, 600);
 };
 
-renderList(); loadSets(); loadRates();
+renderList(); setsReady = loadSets(); loadRates();
 })();
