@@ -1013,5 +1013,5 @@ $('aiOn').onchange = e => { ai.on = e.target.checked; ls.set('ai', ai); };
 $('aiAlways').onchange = e => { ai.always = e.target.checked; ls.set('ai', ai); };
 $('aiForget').onclick = () => { aiKey = ''; ls.set('ai-key', ''); ai.on = false; ls.set('ai', ai); showAi(); };
 
-$('q').placeholder = 'Name, number or set, e.g. Pikachu Jungle'; renderSession(); renderList(); renderUnsure(); setsReady = loadSets(); loadRates().then(showAi); loadLibrary(); showAi();
+$('q').placeholder = 'Name, number or set, e.g. Pikachu Jungle'; renderSession(); renderList(); renderUnsure(); setsReady = loadSets(); loadRates().then(showAi); loadLibrary(); showAi(); window.APP = { get scans() { return scans; }, get prefs() { return prefs; }, ls, gbp, hiOf, wrap(n, f) { if (n === 'flash') flash = f(flash); if (n === 'onAdded') onAdded = f(onAdded); if (n === 'renderSession') renderSession = f(renderSession); if (n === 'renderList') renderList = f(renderList); } };
 })();
