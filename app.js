@@ -227,7 +227,7 @@ async function loadLibrary() {
     if (!c.ok || !h.ok) throw new Error('missing');
     libCards = await c.json(); lib = new Uint8Array(await h.arrayBuffer());
     if (lib.length !== libCards.length * 64) throw new Error('mismatch');
-    $('libNote').textContent = `Card library: ${libCards.length.toLocaleString('en-GB')} cards`;
+    await addJapanese(); $('libNote').textContent = `Card library: ${libCards.length.toLocaleString('en-GB')} cards${prefs.ja ? ' (with Japanese)' : ''}`;
   } catch (e) { lib = null; $('libNote').textContent = 'Card library not built yet'; }
 }
 
@@ -319,7 +319,7 @@ async function capture(f) {
     if (lib) {
       const best = C.bestMatches([toFingerprint(card), toFingerprint(upside)], lib, libCards.length, 12);
       await setsReady;
-      cands = best.map(b => { const [id, name, image] = libCards[b.i]; const sid = id.slice(0, id.lastIndexOf('-')); return { id, name, image, score: b.score, setName: sets.get(sid)?.name || sid }; });
+      cands = best.map(b => { const [id, name, image] = libCards[b.i]; const sid = id.slice(0, id.lastIndexOf('-')); return { id, name, image, score: b.score, setName: sets.get(sid)?.name || libCards[b.i][3] || sid }; });
       const b0 = cands[0], other = cands.find(c => c.name !== b0.name), twin = cands.find(c => c !== b0 && c.name === b0.name && c.score - b0.score < 3);
       confident = b0.score <= 28 && (!other || other.score - b0.score >= 8) && !twin;
       matched = b0;
@@ -408,9 +408,9 @@ let awaitType = null; // a shown card whose version hasn't been picked yet
 
 async function showCard(id, photo, cent, via, picked) { if (finderUnsure) { dropUnsure(finderUnsure); finderUnsure = null; }
   let c;
-  try { c = await getJSON(`${API}/cards/${encodeURIComponent(id)}`); }
+  try { c = await getJSON(cardUrl(id)); }
   catch (e) { showErr('Could not load that card. Try again.'); return; }
-  if (!c.image) c.image = libImage(c.id);
+  if (id.startsWith('ja:')) { c.id = id; if (c.set) c.set = { ...c.set, id: 'ja:' + c.set.id }; } if (!c.image) c.image = libImage(c.id);
   const rows = C.summarisePrices(c.pricing, rates) || [];
   const main = rows.find(r => r.src === 'Cardmarket' && r.gbp != null) || rows.find(r => r.gbp != null);
   const cg = C.centeringGrade(cent);
@@ -429,7 +429,7 @@ async function showCard(id, photo, cent, via, picked) { if (finderUnsure) { drop
       <div class="cardpic${foilLook(current) ? ' foil' : ''}"><img src="${esc(img)}" alt="${esc(c.name)}"></div>
       <h2>${esc(c.name)}</h2>
       <div class="meta">${esc(c.set?.name || '')} · ${esc(c.localId)}/${esc(c.set?.cardCount?.official ?? '?')}${c.rarity ? ' · ' + esc(c.rarity) : ''}</div>
-      <div class="pills">${typePills(c.types)}${have ? `<span class="chip" style="background:rgba(79,195,247,.16);color:#8FD8FA">You already have ${have}</span>` : ''}<span id="gradePill">${ask ? '' : gradePill(current)}</span></div>
+      <div class="pills">${typePills(c.types)}${jpPill(c.id)}${have ? `<span class="chip" style="background:rgba(79,195,247,.16);color:#8FD8FA">You already have ${have}</span>` : ''}<span id="gradePill">${ask ? '' : gradePill(current)}</span></div>
       ${via ? `<div class="small">Found by ${esc(via)}${photo ? ' · <a href="#" id="notIt">not this card?</a>' : ''}</div>` : ''}
     </div>
     <div class="price"><div><span class="small">Market value</span><div class="big" id="bigPrice">${ask ? '?' : gbp(current.value)}</div><div class="small" id="priceNote">${ask ? 'Pick the version below' : esc(current.variant)}</div></div>
@@ -696,7 +696,7 @@ function renderBinder() {
   if (B.view === 'pockets') {
     const pages = Math.max(1, Math.ceil(L.length / 9)); B.page = Math.min(Math.max(0, B.page), pages - 1);
     const pg = L.slice(B.page * 9, B.page * 9 + 9);
-    $('bPockets').innerHTML = pg.map(({ s, i, n }) => `<button class="pocket${foilLook(s) ? ' foil' : ''}" data-i="${i}" style="border:2px solid ${typeCol(s.types)}" aria-label="${esc(s.name)}, ${esc(gbp(s.value))}"><img src="${esc(s.img)}" alt="" loading="lazy">${n > 1 ? `<span class="dup">×${n}</span>` : ''}${worthGrading(s) ? '<span class="gr">★</span>' : ''}<span class="tag">${esc(short(s.value))}</span></button>`).join('')
+    $('bPockets').innerHTML = pg.map(({ s, i, n }) => `<button class="pocket${foilLook(s) ? ' foil' : ''}" data-i="${i}" style="border:2px solid ${typeCol(s.types)}" aria-label="${esc(s.name)}, ${esc(gbp(s.value))}"><img src="${esc(s.img)}" alt="" loading="lazy">${n > 1 ? `<span class="dup">×${n}</span>` : ''}${worthGrading(s) ? '<span class="gr">★</span>' : ''}${s.id.startsWith('ja:') ? '<span class="dup" style="top:auto;bottom:4px;background:#F28CC8">JP</span>' : ''}<span class="tag">${esc(short(s.value))}</span></button>`).join('')
       + '<div class="pocket empty"></div>'.repeat(9 - pg.length);
     $('bPage').textContent = L.length ? `Page ${B.page + 1} of ${pages}` : (scans.length ? 'No cards match' : 'Scan some cards to fill the binder');
     $('bPrev').disabled = B.page === 0; $('bNext').disabled = B.page >= pages - 1;
@@ -734,7 +734,7 @@ async function typeChange(e) {
   const i = +sel.dataset.i, s = scans[i]; if (!s) return;
   if (sel.dataset.load) { // older entries: fetch the card's versions once
     sel.disabled = true;
-    try { const c = await getJSON(`${API}/cards/${encodeURIComponent(s.id)}`); s.opts = variantOptions(c).map(o => ({ label: o.label.replace(/ \(.*/, ''), gbp: o.gbp })); ls.set('scans-v1', scans); }
+    try { const c = await getJSON(cardUrl(s.id)); s.opts = variantOptions(c).map(o => ({ label: o.label.replace(/ \(.*/, ''), gbp: o.gbp })); ls.set('scans-v1', scans); }
     catch (err) { toast('Could not load the types for that card. Check your internet connection.'); }
   } else if (sel.value !== '') {
     const o = s.opts[+sel.value]; s.variant = o.label; s.value = o.gbp; s.v0 = o.gbp;
@@ -756,7 +756,7 @@ function openSheet(i) {
   const n = scans.filter(x => x.id === s.id).length, d = chg(s);
   showSheet(`<div class="hero" style="padding-top:4px"><div class="cardpic${foilLook(s) ? ' foil' : ''}" style="width:min(50vw,200px)"><img src="${esc(hiOf(s))}" alt="${esc(s.name)}"></div>
     <h2>${esc(s.name)}</h2><div class="meta">${esc(s.set)} · ${esc(s.number)}${s.rarity ? ' · ' + esc(s.rarity) : ''}</div>
-    <div class="pills">${typePills(s.types)}${n > 1 ? `<span class="chip" style="background:rgba(79,195,247,.16);color:#8FD8FA">You have ${n}</span>` : ''}${gradePill(s)}</div></div>
+    <div class="pills">${typePills(s.types)}${jpPill(s.id)}${n > 1 ? `<span class="chip" style="background:rgba(79,195,247,.16);color:#8FD8FA">You have ${n}</span>` : ''}${gradePill(s)}</div></div>
     <div class="price" style="margin:0"><div><span class="small">Value</span><div class="big">${gbp(s.value)}</div><div class="small">${esc(s.variant || '')}${s.centering != null ? ' · centering ' + s.centering + '/' + (100 - s.centering) : ''}</div></div>
       <div class="small ${d > 0 ? 'up' : d < 0 ? 'down' : ''}" style="text-align:right">${Math.abs(d) >= 0.01 ? (d > 0 ? '▲ ' : '▼ ') + gbp(Math.abs(d)) + '<br>since scanned' : 'Scanned<br>' + (s.at ? new Date(s.at).toLocaleDateString('en-GB') : '')}</div></div>
     <div class="sec" style="border:0;padding:12px 0 0;margin:0"><h3>Version</h3>${typePicker(s, i)}</div>
@@ -775,7 +775,7 @@ async function fillDetails() {
   const worker = async () => {
     while (need.length) {
       const id = need.shift(); let c = null;
-      try { c = await getJSON(`${API}/cards/${encodeURIComponent(id)}`); }
+      try { c = await getJSON(cardUrl(id)); }
       catch (e) { if (!navigator.onLine) { need.length = 0; break; } }
       apply(id, c); done++;
       if (done % 25 === 0) { ls.set('scans-v1', scans); $('detailNote').textContent = `Getting card details… ${done} of ${all}`; }
@@ -794,7 +794,7 @@ async function updatePrices() {
     while (ids.length) {
       const id = ids.shift();
       try {
-        const c = await getJSON(`${API}/cards/${encodeURIComponent(id)}`);
+        const c = await getJSON(cardUrl(id));
         const opts = variantOptions(c).map(o => ({ label: o.label.replace(/ \(.*/, ''), gbp: o.gbp }));
         scans.forEach(s => {
           if (s.id !== id) return;
@@ -835,7 +835,7 @@ async function openSet(id) {
   showSheet('<p class="small">Loading the set…</p>');
   let st = setCache.get(id);
   if (!st) {
-    try { st = await getJSON(`${API}/sets/${encodeURIComponent(id)}`); setCache.set(id, st); }
+    try { st = await getJSON(setUrl(id)); if (id.startsWith('ja:')) st = { ...st, cards: (st.cards || []).map(c => ({ ...c, id: 'ja:' + c.id })) }; setCache.set(id, st); }
     catch (e) { showSheet('<p>Could not load that set. Check your internet connection.</p><div class="row" style="padding:0"><button class="primary" data-close="1">Close</button></div>'); return; }
   }
   renderSetSheet(id, st);
@@ -866,7 +866,7 @@ async function priceMissing(id, st, missing) {
   const work = async () => {
     while (todo.length) {
       const m = todo.shift();
-      try { const c = await getJSON(`${API}/cards/${encodeURIComponent(m.id)}`); const ps = variantOptions(c).map(o => o.gbp).filter(v => typeof v === 'number'); wishPrice.set(m.id, ps.length ? Math.min(...ps) : null); }
+      try { const c = await getJSON(cardUrl(m.id)); const ps = variantOptions(c).map(o => o.gbp).filter(v => typeof v === 'number'); wishPrice.set(m.id, ps.length ? Math.min(...ps) : null); }
       catch (e) { }
       done++; if ($('wishBtn')) $('wishBtn').textContent = `Pricing… ${done} of ${missing.length}`;
     }
@@ -983,7 +983,7 @@ const lb = ls.get('lastBackup', 0);
 $('backupNote').textContent = lb ? `Last backup: ${new Date(lb).toLocaleDateString('en-GB')}.` : 'No backup saved yet.';
 
 // ---------- settings ----------
-$('setSound').checked = prefs.sound; $('setBuzz').checked = prefs.buzz; $('setFlash').value = prefs.flash;
+function cardUrl(id) { return id.startsWith('ja:') ? 'https://api.tcgdex.net/v2/ja/cards/' + encodeURIComponent(id.slice(3)) : API + '/cards/' + encodeURIComponent(id); } function setUrl(id) { return id.startsWith('ja:') ? 'https://api.tcgdex.net/v2/ja/sets/' + encodeURIComponent(id.slice(3)) : API + '/sets/' + encodeURIComponent(id); } function jpPill(id) { return String(id).startsWith('ja:') ? '<span class="chip" style="background:rgba(242,140,200,.18);color:#F7B3DA">Japanese</span>' : ''; } async function addJapanese() { if (!prefs.ja || !lib) return; try { const [c2, h2] = await Promise.all([fetch('index/ja-cards.json'), fetch('index/ja-hashes.bin')]); if (!c2.ok || !h2.ok) { toast('The Japanese card library is not ready yet.'); return; } const jc = await c2.json(), jh = new Uint8Array(await h2.arrayBuffer()); if (jh.length !== jc.length * 64) return; const all = new Uint8Array(lib.length + jh.length); all.set(lib); all.set(jh, lib.length); lib = all; libCards = libCards.concat(jc.map(r => ['ja:' + r[0], r[1], r[2], r[3]])); libIdx = null; } catch (e) { } } $('setFlash').closest('.box').insertAdjacentHTML('beforeend', '<label class="auto"><input type="checkbox" id="setJa"> Japanese cards: also match about 4,000 newer Japanese cards, with Japanese prices</label>'); $('setJa').checked = !!prefs.ja; $('setJa').onchange = e => { prefs.ja = e.target.checked; ls.set('prefs', prefs); $('libNote').textContent = 'Loading card library…'; loadLibrary(); }; $('setSound').checked = prefs.sound; $('setBuzz').checked = prefs.buzz; $('setFlash').value = prefs.flash;
 $('setSound').onchange = e => { prefs.sound = e.target.checked; ls.set('prefs', prefs); if (prefs.sound) chime(); };
 $('setBuzz').onchange = e => { prefs.buzz = e.target.checked; ls.set('prefs', prefs); };
 $('setFlash').onchange = e => { prefs.flash = Math.max(0, +e.target.value || 0); e.target.value = prefs.flash; ls.set('prefs', prefs); };
