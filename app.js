@@ -709,7 +709,7 @@ function renderBinder() {
     $('total').innerHTML = L.length ? `<b style="display:block;font:800 22px Rubik,sans-serif;color:var(--yel);text-align:right">${gbp(t)}</b><span class="small">${L.length} card${L.length > 1 ? 's' : ''}</span>` : '';
     if ($('moreBtn')) $('moreBtn').onclick = () => { B.listMax += 300; renderBinder(); };
   }
-  renderSets();
+  renderSets(); renderTraded();
 }
 $('bChips').onclick = e => { const b = e.target.closest('button'); if (!b) return; B.filter = b.dataset.f; B.page = 0; renderBinder(); };
 $('bSort').onchange = e => { B.sort = e.target.value; B.page = 0; renderBinder(); };
@@ -719,7 +719,7 @@ $('bNext').onclick = () => { B.page++; renderBinder(); };
 $('bPockets').onclick = e => { const b = e.target.closest('.pocket[data-i]'); if (b) openSheet(+b.dataset.i); };
 $('list').addEventListener('click', e => {
   const o = e.target.closest('[data-open]'); if (o) { openSheet(+o.dataset.open); return; }
-  const b = e.target.closest('.del'); if (!b) return; scans.splice(+b.dataset.i, 1); ls.set('scans-v1', scans); renderList();
+  const b = e.target.closest('.del'); if (!b) return; moveOut(scans[+b.dataset.i], 'removed');
 });
 
 // type dropdown: changing it updates the card's value and the total
@@ -747,7 +747,7 @@ $('list').addEventListener('change', typeChange);
 $('sheetBody').addEventListener('change', typeChange);
 
 // ---------- card sheet ----------
-let sheetIdx = -1;
+let traded = ls.get('traded-v1', []); function saveTraded() { ls.set('traded-v1', traded); } function undoToast(text, fn, ms) { const el = $('toast'); el.innerHTML = esc(text) + ' <button id="toastUndo" style="min-height:36px;margin-left:10px;padding:4px 14px">Undo</button>'; el.classList.add('on'); $('toastUndo').onclick = () => { el.classList.remove('on'); fn(); }; clearTimeout(toast.h); toast.h = setTimeout(() => el.classList.remove('on'), ms || 7000); } function moveOut(s, kind) { const k = scans.indexOf(s); if (k < 0) return; scans.splice(k, 1); ls.set('scans-v1', scans); if (kind === 'traded') { s.tradedAt = Date.now(); traded.unshift(s); saveTraded(); } closeSheet(); renderList(); undoToast(kind === 'traded' ? s.name + ' marked as traded' : s.name + ' removed', () => { if (kind === 'traded') { traded = traded.filter(t => t !== s); delete s.tradedAt; saveTraded(); } scans.splice(Math.min(k, scans.length), 0, s); ls.set('scans-v1', scans); renderList(); }); } function backIn(i) { const s = traded[i]; if (!s) return; traded.splice(i, 1); delete s.tradedAt; saveTraded(); scans.unshift(s); ls.set('scans-v1', scans); renderList(); toast(s.name + ' is back in the collection'); } function openClear() { if (!scans.length) return; const tot = scans.reduce((a, x) => a + (x.value || 0), 0); showSheet(`<h2 style="font-size:22px">Delete every card?</h2><p style="margin:8px 0">This removes all <b>${scans.length.toLocaleString('en-GB')} cards</b> (${esc(gbp(tot))}) from the binder on this phone.</p><p class="small">To sell or swap a single card, open it and tap Traded instead. Save a backup first if you might want them later.</p><div class="ctrls"><button id="clrBackup">Save backup first</button></div><label class="small" for="clrType">Type DELETE to confirm</label><input id="clrType" type="search" autocomplete="off" style="width:100%;margin:6px 0 12px"><div class="row" style="padding:0"><button data-close="1">Keep my cards</button><button id="clrGo" disabled style="background:#7a1f2b;border-color:#7a1f2b;color:#fff">Delete all cards</button></div>`); $('clrBackup').onclick = () => $('backupBtn').click(); $('clrType').oninput = e => { $('clrGo').disabled = e.target.value.trim().toUpperCase() !== 'DELETE'; }; $('clrGo').onclick = () => { if ($('clrGo').disabled) return; ls.set('cleared-v1', { at: Date.now(), scans }); const n = scans.length; scans = []; ls.set('scans-v1', scans); closeSheet(); renderList(); undoToast('Deleted ' + n.toLocaleString('en-GB') + ' cards', undoClear, 15000); }; } function undoClear() { const c = ls.get('cleared-v1', null); if (!c || !Array.isArray(c.scans)) return; const have = new Set(scans.map(x => x.at + '|' + x.id)); scans = scans.concat(c.scans.filter(x => !have.has(x.at + '|' + x.id))).sort((a, b) => (b.at || 0) - (a.at || 0)); ls.set('scans-v1', scans); try { localStorage.removeItem('cleared-v1'); } catch (e) { } renderList(); toast('Your cards are back'); } function renderTraded() { if (!$('tradedBox')) { $('setList').insertAdjacentHTML('afterend', '<div id="tradedBox"></div>'); $('tab-binder').querySelector('.bhead').insertAdjacentHTML('beforebegin', '<div id="clearedBox"></div>'); $('tradedBox').onclick = e => { const b = e.target.closest('[data-back]'); if (b) backIn(+b.dataset.back); }; $('clearedBox').onclick = e => { if (e.target.closest('#undoClearBtn')) undoClear(); if (e.target.closest('#forgetClearBtn')) { try { localStorage.removeItem('cleared-v1'); } catch (x) { } renderTraded(); } }; } const c = ls.get('cleared-v1', null); $('clearedBox').innerHTML = c && c.scans?.length && Date.now() - c.at < 7 * 864e5 ? `<div class="box" style="border-color:#7a1f2b"><b>${c.scans.length.toLocaleString('en-GB')} cards were deleted on ${new Date(c.at).toLocaleDateString('en-GB')}.</b><p class="small" style="margin:4px 0 0">You can bring them back for 7 days.</p><div class="ctrls" style="margin-bottom:0"><button id="undoClearBtn" class="primary">Bring them back</button><button id="forgetClearBtn">Forget them</button></div></div>` : ''; const tv = traded.reduce((a, x) => a + (x.value || 0), 0); $('tradedBox').innerHTML = traded.length ? `<div class="chd"><h2>Traded</h2><span class="small">${traded.length} card${traded.length > 1 ? 's' : ''} · ${esc(gbp(tv))}</span></div><p class="small">Cards no longer in the collection. They don't count towards the value.</p>${traded.slice(0, 100).map((x, i) => `<div class="item" style="grid-template-columns:44px minmax(0,1fr) auto"><img src="${esc(x.img)}" alt=""><div><b>${esc(x.name)}</b><span class="small">${esc(x.set)} · traded ${new Date(x.tradedAt || Date.now()).toLocaleDateString('en-GB')}</span></div><button data-back="${i}" style="min-height:40px;padding:6px 10px;font-size:13px">Back in</button></div>`).join('')}` : ''; } let sheetIdx = -1;
 function showSheet(html) { $('sheetBody').innerHTML = html; $('sheet').classList.add('on'); }
 function closeSheet() { $('sheet').classList.remove('on'); sheetIdx = -1; }
 $('sheet').addEventListener('click', e => { if (e.target.id === 'sheet' || e.target.closest('[data-close]')) closeSheet(); });
@@ -760,9 +760,9 @@ function openSheet(i) {
     <div class="price" style="margin:0"><div><span class="small">Value</span><div class="big">${gbp(s.value)}</div><div class="small">${esc(s.variant || '')}${s.centering != null ? ' · centering ' + s.centering + '/' + (100 - s.centering) : ''}</div></div>
       <div class="small ${d > 0 ? 'up' : d < 0 ? 'down' : ''}" style="text-align:right">${Math.abs(d) >= 0.01 ? (d > 0 ? '▲ ' : '▼ ') + gbp(Math.abs(d)) + '<br>since scanned' : 'Scanned<br>' + (s.at ? new Date(s.at).toLocaleDateString('en-GB') : '')}</div></div>
     <div class="sec" style="border:0;padding:12px 0 0;margin:0"><h3>Version</h3>${typePicker(s, i)}</div>
-    <div class="row" style="padding:12px 0 0"><button id="shShare">Share picture</button><button id="shDel">Remove</button><button class="primary" data-close="1">Close</button></div>`);
+    <div class="row" style="padding:12px 0 0"><button id="shShare">Share picture</button><button id="shTrade">Traded</button><button id="shDel">Remove</button><button class="primary" data-close="1">Close</button></div>`);
   $('shShare').onclick = () => shareCard(s);
-  $('shDel').onclick = () => { if ($('shDel').dataset.sure) { const k = scans.indexOf(s); if (k >= 0) scans.splice(k, 1); ls.set('scans-v1', scans); closeSheet(); renderList(); } else { $('shDel').dataset.sure = 1; $('shDel').textContent = 'Tap again to remove'; } };
+  $('shTrade').onclick = () => moveOut(s, 'traded'); $('shDel').onclick = () => { if ($('shDel').dataset.sure) moveOut(s, 'removed'); else { $('shDel').dataset.sure = 1; $('shDel').textContent = 'Tap again to remove'; } };
 }
 
 // ---------- card details for older entries (type, rarity, set) ----------
@@ -959,7 +959,7 @@ $('shareColl').onclick = () => sharePicture(async withImg => {
 
 // ---------- backup ----------
 $('backupBtn').onclick = () => {
-  const data = { app: 'card-scanner', version: 1, saved: new Date().toISOString(), scans, unsure: unsure.map(u => ({ ...u, big: undefined })), prefs };
+  const data = { app: 'card-scanner', version: 1, saved: new Date().toISOString(), scans, unsure: unsure.map(u => ({ ...u, big: undefined })), traded, prefs };
   const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(data)], { type: 'application/json' }));
   a.download = `card-collection-backup-${new Date().toISOString().slice(0, 10)}.json`; a.click();
   ls.set('lastBackup', Date.now()); $('backupNote').textContent = `Saved ${scans.length.toLocaleString('en-GB')} cards. Keep the file somewhere safe, like Google Drive.`;
@@ -973,7 +973,7 @@ $('restoreFile').onchange = async e => {
     const have = new Set(scans.map(s => s.at + '|' + s.id));
     const add = d.scans.filter(s => s && s.id && s.name && !have.has(s.at + '|' + s.id));
     scans = scans.concat(add).sort((a, b) => (b.at || 0) - (a.at || 0)); ls.set('scans-v1', scans);
-    if (Array.isArray(d.unsure)) { const hu = new Set(unsure.map(u => u.at)); unsure = unsure.concat(d.unsure.filter(u => u && !hu.has(u.at))); saveUnsure(); renderUnsure(); }
+    if (Array.isArray(d.traded)) { const ht = new Set(traded.map(x => x.at + '|' + x.id)); traded = traded.concat(d.traded.filter(x => x && x.id && !ht.has(x.at + '|' + x.id))); saveTraded(); } if (Array.isArray(d.unsure)) { const hu = new Set(unsure.map(u => u.at)); unsure = unsure.concat(d.unsure.filter(u => u && !hu.has(u.at))); saveUnsure(); renderUnsure(); }
     $('backupNote').textContent = `Restored ${add.length.toLocaleString('en-GB')} cards${d.scans.length - add.length ? ` (${d.scans.length - add.length} were already here)` : ''}.`;
     renderList();
   } catch (err) { $('backupNote').textContent = "That file isn't a card scanner backup."; }
@@ -988,7 +988,7 @@ $('setSound').onchange = e => { prefs.sound = e.target.checked; ls.set('prefs', 
 $('setBuzz').onchange = e => { prefs.buzz = e.target.checked; ls.set('prefs', prefs); };
 $('setFlash').onchange = e => { prefs.flash = Math.max(0, +e.target.value || 0); e.target.value = prefs.flash; ls.set('prefs', prefs); };
 
-$('clearBtn').onclick = () => { if (!scans.length) return; const b = $('clearBtn'); if (b.dataset.sure) { scans = []; ls.set('scans-v1', scans); renderList(); b.textContent = 'Clear all cards'; delete b.dataset.sure; } else { b.textContent = 'Tap again to delete every card'; b.dataset.sure = 1; setTimeout(() => { b.textContent = 'Clear all cards'; delete b.dataset.sure; }, 3000); } };
+$('clearBtn').onclick = openClear;
 $('csvBtn').onclick = () => {
   const q = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
   const csv = ['Name,Set,Number,Rarity,Energy type,Version,Value GBP,Value when scanned GBP,Centering worst %,Scanned'].concat(scans.map(s => [s.name, s.set, s.number, s.rarity || '', (s.types || []).join(' '), s.variant || '', s.value?.toFixed(2) ?? '', s.v0?.toFixed(2) ?? '', s.centering ?? '', s.at ? new Date(s.at).toLocaleString('en-GB') : ''].map(q).join(','))).join('\n');
