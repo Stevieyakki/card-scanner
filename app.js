@@ -290,7 +290,7 @@ function toFingerprint(canvas) {
 }
 
 async function capture(f) {
-  if (busy) return; busy = true;
+  if (busy) return; busy = true; finderUnsure = null;
   try {
     setStatus('busy', 'Reading card…');
     const s = f ? f.s : sizes();
@@ -343,7 +343,7 @@ async function capture(f) {
       return await lookup({ parsed: r.number ? C.parseNumber(String(r.number)) : null, name: C.cleanName(r.name || ''), photo, cent, via: 'AI' });
     }
     if (cands.length) { renderChoices(cands.slice(0, 9), photo, cent, null, '', true); return; }
-    renderFail(photo, null, '');
+    renderFail(photo, null, '', cent);
   } catch (e) {
     console.error(e); showErr('Something went wrong reading that card. Try again, or type the name below.');
   } finally {
@@ -382,7 +382,7 @@ async function lookup({ parsed, name, photo, cent, via, setOnly }) {
     }
   } catch (e) { showErr('Could not reach the card database. Check your internet connection.'); return; }
   cards = cards.filter(c => c && c.id && c.localId); if (setOnly) { const f = cards.filter(c => c.id.startsWith(setOnly.id + '-')); if (f.length) cards = f; }
-  if (!cards.length) { renderFail(photo, parsed, name); return; }
+  if (!cards.length) { renderFail(photo, parsed, name, cent); return; }
   const { list, confident } = C.rankCandidates(cards, sets, parsed, name); const order = [...sets.keys()]; list.sort((a, b) => (b.score - a.score) || (order.indexOf(b.setId) - order.indexOf(a.setId)));
   if (confident) return showCard(list[0].id, photo, cent, via);
   renderChoices(list, photo, cent, parsed, name, !!via);
@@ -406,7 +406,7 @@ function variantOptions(c) {
 }
 let awaitType = null; // a shown card whose version hasn't been picked yet
 
-async function showCard(id, photo, cent, via, picked) {
+async function showCard(id, photo, cent, via, picked) { if (finderUnsure) { dropUnsure(finderUnsure); finderUnsure = null; }
   let c;
   try { c = await getJSON(`${API}/cards/${encodeURIComponent(id)}`); }
   catch (e) { showErr('Could not load that card. Try again.'); return; }
@@ -483,10 +483,10 @@ function renderChoices(list, photo, cent, parsed, name, fromScan, unsureAt) {
   if (fromScan && photo && !unsureAt) pending = { photo, cent, big: lastBig, cands: list.slice(0, 9).map(c => ({ id: c.id, name: c.name, image: c.image, setName: c.setName })) };
   $('result').innerHTML = `<div class="res"><div class="sec" style="border:0"><h3>Which card is it? ${parsed ? 'Number ' + esc(parsed.text) : ''} ${name ? '· “' + esc(name) + '”' : ''}</h3>
     ${filt}<div class="choices" id="choiceGrid"></div><div id="choiceMore"></div>
-    ${photo ? `<div class="row" style="border:0;padding:12px 0 0">${aiKey && (pending?.big || unsureAt) ? '<button id="noneAi">None of these: ask the AI</button>' : ''}<button id="noneSearch">None of these: search</button></div>
+    ${photo ? `<div class="row" style="border:0;padding:12px 0 0">${aiKey && (pending?.big || unsureAt) ? '<button id="noneAi">None of these: ask the AI</button>' : ''}<button id="noneSearch">None of these: type it in</button></div><div id="finderSlot"></div>
     <p class="small">${unsureAt ? 'Saved from an earlier scan.' : 'Take the card out to save it to Needs checking and carry on.'}</p>` : ''}</div></div>`;
   let shown = 12, view = list; const draw = () => { $('choiceGrid').innerHTML = view.slice(0, shown).map(c => `<button data-id="${esc(c.id)}"><img src="${esc(c.image ? imgUrl(c.image, 'low') : '')}" alt="" loading="lazy">${esc(c.name)}<span class="small">${esc(c.setName)}</span></button>`).join(''); $('choiceMore').innerHTML = view.length > shown ? `<div class="ctrls"><button id="moreChoices">Show more (${view.length - shown} left)</button></div>` : ''; if ($('moreChoices')) $('moreChoices').onclick = () => { shown += 12; draw(); }; }; draw(); if ($('choiceSet')) $('choiceSet').onchange = e => { view = e.target.value ? list.filter(c => sidOf(c) === e.target.value) : list; shown = 12; draw(); }; $('choiceGrid').onclick = e => { const b = e.target.closest('button[data-id]'); if (!b) return; if (unsureAt) dropUnsure(unsureAt); showCard(b.dataset.id, photo, cent, null, true); };
-  if ($('noneSearch')) $('noneSearch').onclick = () => { $('q').focus(); $('q').scrollIntoView({ behavior: 'smooth', block: 'center' }); };
+  if ($('noneSearch')) $('noneSearch').onclick = () => { $('finderSlot').innerHTML = finderHtml(); wireFinder(photo, cent, unsureAt); $('fName').focus(); $('finder').scrollIntoView({ behavior: 'smooth', block: 'center' }); };
   if ($('noneAi')) $('noneAi').onclick = async () => {
     const big = unsureAt ? (unsure.find(u => u.at === unsureAt) || {}).big : pending?.big;
     if (!big) { showErr('The photo for this card is no longer available. Slide it in again.'); return; }
@@ -500,11 +500,11 @@ function renderChoices(list, photo, cent, parsed, name, fromScan, unsureAt) {
   $('result').scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
 
-function renderFail(photo, parsed, name) {
+function renderFailOld(photo, parsed, name) {
   $('result').innerHTML = `<div class="res"><div class="top"><img class="card" src="${esc(photo)}" alt="Photo"><div><h2>Couldn't read this card</h2><p class="small">${parsed || name ? 'No match for ' + esc((parsed?.text || '') + ' ' + (name || '')) + '.' : 'The number at the bottom wasn\'t readable.'} Check the card is flat and lit without glare, or type the name and number above.</p></div></div></div>`;
 }
 
-function splitSet(q) { const norm = t => ' ' + t.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim() + ' '; const nq = norm(q); let best = null; for (const st of sets.values()) { const n = norm(st.name || ''); if (n.trim().length >= 3 && nq.includes(n) && (!best || n.length > best.n.length)) best = { st, n }; } if (!best) return { rest: q, set: null }; const rest = nq.replace(best.n, ' ').trim(); return rest.length >= 3 ? { rest, set: best.st } : { rest: q, set: null }; } // ---------- manual search ----------
+function renderFail(photo, parsed, name, cent) { $('result').innerHTML = `<div class="res" style="padding:14px"><div style="display:flex;gap:12px;align-items:center">${photo ? `<img src="${esc(photo)}" alt="Photo" style="width:84px;border-radius:8px;flex:none">` : ''}<div><h2 style="font-size:20px">Couldn't match this card</h2><p class="small" style="margin:4px 0 0">${parsed || name ? 'Nothing found for ' + esc((parsed?.text || '') + ' ' + (name || '')) + '.' : 'The picture match was not sure.'} Type what's printed on it below.</p></div></div>${finderHtml()}</div>`; wireFinder(photo, cent || null, null); } let codes = null, finderUnsure = null, finderLast = { n: '', num: '', set: '' }; async function loadCodes() { if (codes) return codes; const c = ls.get('set-codes', null); if (c && Date.now() - c.at < 30 * 864e5) return (codes = c.map); const map = {}; try { await setsReady; const j = await getJSON('https://raw.githubusercontent.com/PokemonTCG/pokemon-tcg-data/master/sets/en.json'); const norm = t => (t || '').toLowerCase().replace(/[^a-z0-9]/g, ''); const byName = new Map([...sets.values()].map(s => [norm(s.name), s.id])); for (const p of j) { if (!p.ptcgoCode) continue; const alt = p.id.replace(/pt/g, '.').replace(/^(sv|me)([0-9])(?![0-9])/, '$10$2'); const id = byName.get(norm(p.name)) || (sets.has(p.id) ? p.id : sets.has(alt) ? alt : null); if (!id) continue; const k = p.ptcgoCode.toUpperCase(); if (!map[k]) map[k] = id; const m = k.match(/^PR-([A-Z]+)$/); if (m && !map[m[1] + 'P']) map[m[1] + 'P'] = id; } if (Object.keys(map).length) ls.set('set-codes', { at: Date.now(), map }); } catch (e) { if (c) return (codes = c.map); } return (codes = map); } function setFromText(t) { const norm = x => (x || '').toLowerCase().replace(/[^a-z0-9]/g, ''); const n = norm(t); if (!n) return null; let best = null; for (const st of sets.values()) { const sn = norm(st.name); if (sn === n) return st; if (n.length >= 3 && (sn.includes(n) || n.includes(sn)) && (!best || sn.length > norm(best.name).length)) best = st; } return best; } function finderHtml() { const v = finderLast; return `<div class="box" id="finder"><h3>Find it by hand</h3><p class="small" style="margin:0 0 8px">Copy what's printed on the card. Leave a box empty if it isn't on the card.</p><label class="small" for="fName">Name at the top</label><input id="fName" type="search" value="${esc(v.n)}" placeholder="e.g. Charizard ex" style="width:100%;margin:4px 0 10px"><label class="small" for="fNum">Number at the bottom</label><input id="fNum" type="search" value="${esc(v.num)}" placeholder="e.g. 199/165 or SWSH260" style="width:100%;margin:4px 0 10px"><label class="small" for="fSet">Set code or set name</label><input id="fSet" type="search" value="${esc(v.set)}" placeholder="e.g. SVI, PAL, MEW or Jungle" style="width:100%;margin:4px 0 10px"><button class="primary" id="fGo" style="width:100%">Find this card</button><p class="small" id="fNote" style="margin:8px 0 0">Very old cards have no number or code: type the name and the set name, then pick it by its picture.</p></div>`; } function wireFinder(photo, cent, unsureAt) { if (!$('fGo')) return; $('fGo').onclick = async () => { finderLast = { n: $('fName').value.trim(), num: $('fNum').value.trim(), set: $('fSet').value.trim() }; const nm = C.cleanName(finderLast.n), numT = finderLast.num, setT = finderLast.set; if (!nm && !numT) { $('fNote').textContent = 'Type at least the name or the number.'; return; } $('fGo').disabled = true; $('fGo').textContent = 'Searching…'; await setsReady; let st = null; if (setT) { const cm = await loadCodes(); const id = cm[setT.toUpperCase().replace(/[^A-Z0-9-]/g, '')]; st = id ? sets.get(id) : setFromText(setT); } const pm = numT.match(/^([A-Za-z]{0,5})[ -]?([0-9]{1,3})$/); const parsed = numT ? (C.parseNumber(numT) || (pm ? { number: pm[2], prefix: pm[1].toUpperCase(), total: null, text: numT } : null)) : null; finderUnsure = unsureAt || null; if (st && parsed) { for (const v of C.localIdVariants(parsed)) { try { const c = await getJSON(`${API}/cards/${encodeURIComponent(st.id + '-' + v)}`); if (c && c.id) return showCard(c.id, photo, cent, 'search', true); } catch (e) { } } } await lookup({ parsed, name: nm, setOnly: st, photo, cent, via: 'search' }); }; } function splitSet(q) { const norm = t => ' ' + t.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim() + ' '; const nq = norm(q); let best = null; for (const st of sets.values()) { const n = norm(st.name || ''); if (n.trim().length >= 3 && nq.includes(n) && (!best || n.length > best.n.length)) best = { st, n }; } if (!best) return { rest: q, set: null }; const rest = nq.replace(best.n, ' ').trim(); return rest.length >= 3 ? { rest, set: best.st } : { rest: q, set: null }; } // ---------- manual search ----------
 $('searchForm').addEventListener('submit', async e => {
   e.preventDefault();
   const q = $('q').value.trim(); if (!q) return;
