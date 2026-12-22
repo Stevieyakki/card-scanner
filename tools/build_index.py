@@ -9,6 +9,8 @@ card listed by TCGdex and finds a picture for it from, in order:
 It makes a 64-byte fingerprint of each and writes:
   index/cards.json  - [[id, name, image url], ...] in the same order as the fingerprints
   index/hashes.bin  - 64 bytes per card
+It also builds a separate Japanese library (index/ja-cards.json, index/ja-hashes.bin, rows of
+[id, name, image url, set name]) from TCGdex's Japanese cards, which the app loads only when asked.
 The fingerprint must match fingerprint() in core.js exactly.
 """
 import io, json, math, os, re, sys, time
@@ -175,15 +177,39 @@ def other_language_images(ids):
     return found
 
 
-def previous_build(folder):
+def previous_build(folder, prefix=""):
     try:
-        with open(os.path.join(folder, "cards.json"), encoding="utf-8") as f:
+        with open(os.path.join(folder, prefix + "cards.json"), encoding="utf-8") as f:
             rows = json.load(f)
-        with open(os.path.join(folder, "hashes.bin"), "rb") as f:
+        with open(os.path.join(folder, prefix + "hashes.bin"), "rb") as f:
             blob = f.read()
         return {row[0]: (row, blob[i * 64:(i + 1) * 64]) for i, row in enumerate(rows)}
     except (OSError, ValueError):
         return {}
+
+
+def build_japanese():
+    old = previous_build(OUT, "ja-")
+    r1, r2 = get(TCGDEX + "ja/cards"), get(TCGDEX + "ja/sets")
+    if r1 is None:
+        print("Japanese cards not reachable, keeping the last Japanese library", flush=True)
+        return
+    set_names = {s["id"]: s.get("name", "") for s in (r2.json() if r2 is not None else [])}
+    cards = [{"id": c["id"], "name": c["name"], "image": c["image"]} for c in r1.json() if c.get("image")]
+    with ThreadPoolExecutor(24) as ex:
+        results = list(ex.map(work, cards, chunksize=16))
+    rows, blob = [], bytearray()
+    for c, fp in zip(cards, results):
+        if not fp and c["id"] in old and old[c["id"]][0][2] == c["image"]:
+            fp = old[c["id"]][1]
+        if fp:
+            rows.append([c["id"], c["name"], c["image"], set_names.get(set_of(c["id"]), "")])
+            blob += fp
+    with open(os.path.join(OUT, "ja-cards.json"), "w", encoding="utf-8") as f:
+        json.dump(rows, f, ensure_ascii=False, separators=(",", ":"))
+    with open(os.path.join(OUT, "ja-hashes.bin"), "wb") as f:
+        f.write(blob)
+    print(f"Japanese library has {len(rows)} cards (was {len(old)})", flush=True)
 
 
 def main():
@@ -221,6 +247,7 @@ def main():
     with open(os.path.join(OUT, "hashes.bin"), "wb") as f:
         f.write(blob)
     print(f"library now has {len(ids)} cards (was {len(old)})", flush=True)
+    build_japanese()
 
 
 if __name__ == "__main__":
