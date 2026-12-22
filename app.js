@@ -220,7 +220,7 @@ function crop(canvas, x, y, w, h, scale = 1, prep = false) {
 }
 
 // ---------- card library (image fingerprints) ----------
-let lib = null, libCards = null;
+let lib = null, libCards = null, libIdx = null; function imgUrl(image, size) { if (!image) return ''; return image.includes('pokemontcg.io') ? image + (size === 'high' ? '_hires.png' : '.png') : image + '/' + size + '.webp'; } function libImage(id) { if (!libCards) return null; if (!libIdx) libIdx = new Map(libCards.map(r => [r[0], r[2]])); return libIdx.get(id) || null; }
 async function loadLibrary() {
   try {
     const [c, h] = await Promise.all([fetch('index/cards.json'), fetch('index/hashes.bin')]);
@@ -369,7 +369,7 @@ async function lookup({ parsed, name, photo, cent, via }) {
         const got = await Promise.all(cand.flatMap(s => vars.map(v =>
           fetch(`${API}/cards/${encodeURIComponent(s.id + '-' + v)}`).then(r => r.ok ? r.json() : null).catch(() => null))));
         const seen = new Set();
-        for (const c of got) if (c && c.id && !seen.has(c.id)) { seen.add(c.id); cards.push({ id: c.id, localId: c.localId, name: c.name, image: c.image }); }
+        for (const c of got) if (c && c.id && !seen.has(c.id)) { seen.add(c.id); cards.push({ id: c.id, localId: c.localId, name: c.name, image: c.image || libImage(c.id) }); }
       }
       if (!cards.length) { // no set total to go on: every card with this number, exact matches only
         const n = String(parseInt(parsed.number, 10));
@@ -409,15 +409,15 @@ let awaitType = null; // a shown card whose version hasn't been picked yet
 async function showCard(id, photo, cent, via, picked) {
   let c;
   try { c = await getJSON(`${API}/cards/${encodeURIComponent(id)}`); }
-  catch (e) { showErr('Could not load that card. Try again.'); return; }
+  catch (e) { showErr('Could not load that card. Try again.'); return; } if (!c.image) c.image = libImage(c.id);
   const rows = C.summarisePrices(c.pricing, rates) || [];
   const main = rows.find(r => r.src === 'Cardmarket' && r.gbp != null) || rows.find(r => r.gbp != null);
   const cg = C.centeringGrade(cent);
   const opts = variantOptions(c);
-  current = { id: c.id, name: c.name, set: c.set?.name || '', number: `${c.localId}/${c.set?.cardCount?.official ?? '?'}`, value: opts[0].gbp ?? main?.gbp ?? null, variant: opts[0].label.replace(/ \(.*/, ''), img: c.image ? c.image + '/low.webp' : photo, centering: cg?.worst ?? null };
+  current = { id: c.id, name: c.name, set: c.set?.name || '', number: `${c.localId}/${c.set?.cardCount?.official ?? '?'}`, value: opts[0].gbp ?? main?.gbp ?? null, variant: opts[0].label.replace(/ \(.*/, ''), img: c.image ? imgUrl(c.image, 'low') : photo, centering: cg?.worst ?? null };
   current.opts = opts.map(o => ({ label: o.label.replace(/ \(.*/, ''), gbp: o.gbp }));
   const ask = opts.length > 1;
-  const img = c.image ? c.image + '/high.webp' : photo;
+  const img = c.image ? imgUrl(c.image, 'high') : photo;
   const bar = (label, p) => p ? `<div class="bar"><span>${label}</span><div class="track"><i style="left:calc(${p[0]}% - 2px)"></i></div><b>${p[0]}/${p[1]}</b></div>` : `<div class="bar"><span>${label}</span><span class="small">not measured</span><span></span></div>`;
   $('result').innerHTML = `<div class="res">
     <div class="top"><img class="card" src="${esc(img)}" alt="${esc(c.name)}"><div>
@@ -437,7 +437,7 @@ async function showCard(id, photo, cent, via, picked) {
   $('saveBtn').onclick = () => current ? save() : undoSave();
   awaitType = ask ? { opts, entry: current } : null;
   if (ask) $('typeBox').querySelectorAll('button').forEach(b => b.onclick = () => pickType(opts[+b.dataset.i], false));
-  if ($('fakeBtn')) { const big = lastBig, off = c.image ? c.image + '/high.webp' : null, nm = c.name; $('fakeBtn').onclick = () => fakeCheck(big, off, nm); }
+  if ($('fakeBtn')) { const big = lastBig, off = c.image ? imgUrl(c.image, 'high') : null, nm = c.name; $('fakeBtn').onclick = () => fakeCheck(big, off, nm); }
   $('wrongBtn').onclick = () => { $('q').focus(); $('q').value = c.name; };
   if ($('notIt')) $('notIt').onclick = ev => { ev.preventDefault(); if (lastChoices) renderChoices(...lastChoices); else { $('q').focus(); $('q').value = c.name; } };
   $('result').scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -463,7 +463,7 @@ function renderChoices(list, photo, cent, parsed, name, fromScan, unsureAt) {
   lastChoices = [list, photo, cent, parsed, name, fromScan, unsureAt];
   if (fromScan && photo && !unsureAt) pending = { photo, cent, big: lastBig, cands: list.slice(0, 9).map(c => ({ id: c.id, name: c.name, image: c.image, setName: c.setName })) };
   $('result').innerHTML = `<div class="res"><div class="sec" style="border:0"><h3>Which card is it? ${parsed ? 'Number ' + esc(parsed.text) : ''} ${name ? '· “' + esc(name) + '”' : ''}</h3>
-    <div class="choices">${list.map(c => `<button data-id="${esc(c.id)}"><img src="${esc(c.image ? c.image + '/low.webp' : '')}" alt="" loading="lazy">${esc(c.name)}<span class="small">${esc(c.setName)}</span></button>`).join('')}</div>
+    <div class="choices">${list.map(c => `<button data-id="${esc(c.id)}"><img src="${esc(c.image ? imgUrl(c.image, 'low') : '')}" alt="" loading="lazy">${esc(c.name)}<span class="small">${esc(c.setName)}</span></button>`).join('')}</div>
     ${photo ? `<div class="row" style="border:0;padding:12px 0 0">${aiKey && (pending?.big || unsureAt) ? '<button id="noneAi">None of these: ask the AI</button>' : ''}<button id="noneSearch">None of these: search</button></div>
     <p class="small">${unsureAt ? 'Saved from an earlier scan.' : 'Take the card out to save it to Needs checking and carry on.'}</p>` : ''}</div></div>`;
   $('result').querySelectorAll('.choices button').forEach(b => b.onclick = () => { if (unsureAt) dropUnsure(unsureAt); showCard(b.dataset.id, photo, cent, null, true); });
