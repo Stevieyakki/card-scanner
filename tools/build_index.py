@@ -5,7 +5,8 @@ card listed by TCGdex and finds a picture for it from, in order:
   1. TCGdex's English image
   2. pokemontcg.io (fills most special subsets, promos, e-Card sets and kits TCGdex has no picture for)
   3. TCGdex's image of the same card in French, German, Italian, Spanish or Portuguese (same art, same id)
-  4. the fingerprint from the previous build, so cards never drop out if a source goes offline
+  4. Limitless TCG's card scans, by official set code and number (fills new promos such as MEP)
+  5. the fingerprint from the previous build, so cards never drop out if a source goes offline
 It makes a 64-byte fingerprint of each and writes:
   index/cards.json  - [[id, name, image url], ...] in the same order as the fingerprints
   index/hashes.bin  - 64 bytes per card
@@ -25,6 +26,7 @@ TCGDEX = "https://api.tcgdex.net/v2/"
 API = TCGDEX + "en"
 PTCG = "https://raw.githubusercontent.com/PokemonTCG/pokemon-tcg-data/master/"
 OTHER_LANGS = ["fr", "de", "it", "es", "pt"]
+LIMITLESS = "https://limitlesstcg.nyc3.cdn.digitaloceanspaces.com/tpci/"
 # TCGdex set id -> pokemontcg.io set id, where the names don't match
 SET_MANUAL = {"svp": "svp", "30th-c": "me55c", "30th": "me55", "exu": "ex10"}
 FW, FH = 256, 352
@@ -94,6 +96,8 @@ def get(url, tries=4):
 def low_url(image):
     if "pokemontcg.io" in image:
         return image + ".png"
+    if "limitlesstcg" in image:
+        return image + "_LG.png"
     return image + "/low.webp"
 
 
@@ -177,6 +181,40 @@ def other_language_images(ids):
     return found
 
 
+def limitless_images(missing):
+    """Card id -> Limitless scan base (no suffix), checked to exist. Uses each set's official code."""
+    codes, found = {}, {}
+    for sid in sorted({set_of(c["id"]) for c in missing}):
+        r = get(API + "/sets/" + sid)
+        code = ((r.json().get("abbreviation") or {}).get("official") or "") if r is not None else ""
+        if re.fullmatch(r"[A-Z0-9]{2,5}", code.upper()):
+            codes[sid] = code.upper()
+
+    def check(c):
+        code = codes.get(set_of(c["id"]))
+        if not code:
+            return None
+        lid = unquote(str(c["localId"])).upper()
+        num = lid.zfill(3) if lid.isdigit() else lid
+        base = f"{LIMITLESS}{code}/{code}_{num}_R_EN"
+        for t in range(3):
+            try:
+                h = session.head(base + "_LG.png", timeout=20)
+                if h.status_code == 200:
+                    return c["id"], base
+                if h.status_code in (403, 404):
+                    return None
+            except requests.RequestException:
+                time.sleep(1 + t)
+        return None
+
+    with ThreadPoolExecutor(16) as ex:
+        for hit in ex.map(check, missing):
+            if hit:
+                found[hit[0]] = hit[1]
+    return found
+
+
 def previous_build(folder, prefix=""):
     try:
         with open(os.path.join(folder, prefix + "cards.json"), encoding="utf-8") as f:
@@ -223,9 +261,12 @@ def main():
     rest = {c["id"] for c in missing if c["id"] not in extra}
     foreign = other_language_images(rest)
     print(f"other-language pictures for {len(foreign)}", flush=True)
+    still = [c for c in missing if c["id"] in rest and c["id"] not in foreign]
+    lim = limitless_images(still)
+    print(f"Limitless pictures for {len(lim)} of {len(still)}", flush=True)
     cards = []
     for c in every:
-        img = c.get("image") or extra.get(c["id"]) or foreign.get(c["id"])
+        img = c.get("image") or extra.get(c["id"]) or foreign.get(c["id"]) or lim.get(c["id"])
         if img:
             cards.append({"id": c["id"], "name": c["name"], "image": img})
         elif c["id"] in old:
