@@ -2,54 +2,74 @@
 <html lang="en-GB">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="theme-color" content="#14121a">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#12131C">
 <title>Card scanner</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Rubik:wght@500;700;800&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
 <style>
-:root{--bg:#14121a;--card:#211e2b;--ink:#f5f1ff;--soft:#a9a1b8;--line:#342f40;--red:#e3263b;--yel:#ffcc1f;--ok:#2fbf71}
+:root{--bg:#12131C;--card:#1C1E2B;--card2:#1A1B26;--ink:#F2F3F8;--soft:#A3A7BD;--line:#2C2F42;--yel:#FFD23F;--cyan:#4FC3F7;--ok:#4CC26B;--okt:#7FE09A;--red:#F2643A;--bad:#FF8A8A}
 *{box-sizing:border-box;min-width:0}
-body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 system-ui,Roboto,sans-serif}
-h1,h2,h3{margin:0;line-height:1.1}
-button,input{font:inherit}
-button{border:0;border-radius:12px;min-height:46px;padding:10px 16px;font-weight:700;background:var(--line);color:var(--ink);cursor:pointer}
-button.primary{background:var(--yel);color:#1b1622}
-button.red{background:var(--red);color:#fff}
+html{-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 Inter,system-ui,Roboto,sans-serif;padding-bottom:calc(84px + env(safe-area-inset-bottom))}
+h1,h2,h3{margin:0;line-height:1.15;font-family:Rubik,Inter,sans-serif}
+button,input,select{font:inherit}
+button{border:1px solid var(--line);border-radius:14px;min-height:46px;padding:10px 16px;font-weight:600;background:var(--card);color:var(--ink);cursor:pointer}
+button.primary{background:var(--yel);border-color:var(--yel);color:#12131C;font-family:Rubik,sans-serif;font-weight:700}
+button.red{background:var(--yel);border-color:var(--yel);color:#12131C;font-family:Rubik,sans-serif;font-weight:700}
 button:disabled{opacity:.5}
-.wrap{max-width:640px;margin:0 auto;padding:0 12px}
-header{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:12px 0}
-header .small{text-align:right}
-#aiBox{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:12px;margin:22px 0 0}
-#aiBox h2{font-size:18px;font-weight:800;margin-bottom:6px}
-#aiBox p{margin:6px 0}
-#aiBox input[type=password]{width:100%;min-height:46px;border-radius:12px;border:1px solid var(--line);background:var(--bg);color:var(--ink);padding:0 12px;font-size:16px;margin:6px 0}
-#aiBox a{color:var(--yel)}
-header h1{font-size:22px;font-weight:800}
-header .dot{width:10px;height:10px;border-radius:50%;background:var(--red);display:inline-block;margin-right:8px}
-
-#stage{position:relative;background:#000;border-radius:16px;overflow:hidden;aspect-ratio:3/4;max-height:56vh;margin:0 auto}
-#video{width:100%;height:100%;object-fit:contain;display:block}
-#status{position:absolute;left:10px;right:10px;bottom:10px;background:rgba(20,18,26,.82);border-radius:12px;padding:10px 12px;display:flex;align-items:center;gap:10px;font-weight:600}
-#led{width:14px;height:14px;border-radius:50%;background:var(--soft);flex:none}
-#led.empty{background:var(--ok)}#led.moving,#led.settling{background:var(--yel)}#led.busy{background:var(--red);animation:p 1s infinite}
-@keyframes p{50%{opacity:.3}}
-#start{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;text-align:center;padding:20px;background:#0c0b10}
-#start p{color:var(--soft);margin:0;max-width:32ch}
-.ctrls{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0}
-.ctrls button{flex:1 1 auto}
-
-.res{background:var(--card);border:1px solid var(--line);border-radius:16px;margin:12px 0;overflow:hidden}
-.res .top{display:grid;grid-template-columns:120px minmax(0,1fr);gap:12px;padding:12px}
-.res img.card{width:120px;aspect-ratio:63/88;object-fit:cover;border-radius:6px;background:var(--line)}
-.res h2{font-size:22px;font-weight:800}
-.meta{color:var(--soft);font-size:14px;margin-top:4px}
-.big{font-size:34px;font-weight:800;color:var(--yel);margin-top:10px;line-height:1}
+a{color:var(--yel)}
+.wrap{max-width:640px;margin:0 auto;padding:0 16px}
+.tab{display:none}.tab.on{display:block}
+header{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:16px 0 12px}
+header h1{font-size:24px;font-weight:800;letter-spacing:-.3px}
 .small{font-size:13px;color:var(--soft)}
-.sec{border-top:1px solid var(--line);padding:12px}
-.sec h3{font-size:14px;color:var(--soft);font-weight:600;margin-bottom:8px}
+.chip{display:inline-flex;align-items:center;gap:5px;padding:4px 10px;border-radius:999px;font-size:12px;font-weight:600;background:#262838;color:var(--ink);white-space:nowrap}
+.stats3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-bottom:12px}
+.stat{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:9px 12px}
+.stat span{display:block;font-size:12px;color:var(--soft)}
+.stat b{font-family:Rubik,sans-serif;font-size:19px;font-weight:700}
+
+#stage{position:relative;background:#000;border-radius:22px;overflow:hidden;aspect-ratio:3/4;max-height:56vh;margin:0 auto;border:1px solid var(--line)}
+#video{width:100%;height:100%;object-fit:contain;display:block}
+#guide{position:absolute;left:50%;top:46%;height:70%;aspect-ratio:63/88;transform:translate(-50%,-50%);border:3px solid rgba(242,243,248,.35);border-radius:14px;pointer-events:none;transition:border-color .2s}
+#stage[data-state=moving] #guide,#stage[data-state=settling] #guide{border-color:var(--yel);animation:pulse 1.2s ease-out infinite}
+#stage[data-state=busy] #guide{border-color:var(--cyan)}
+#stage[data-state=empty] #guide{border-color:rgba(127,224,154,.55)}
+@keyframes pulse{0%{box-shadow:0 0 0 0 rgba(255,210,63,.5)}100%{box-shadow:0 0 0 14px rgba(255,210,63,0)}}
+#status{position:absolute;left:12px;right:12px;bottom:12px;background:rgba(18,19,28,.88);border:1px solid var(--line);border-radius:16px;padding:10px 14px;display:flex;align-items:center;gap:10px;font-weight:600;font-size:14px}
+#led{width:12px;height:12px;border-radius:50%;background:var(--soft);flex:none}
+#led.empty{background:var(--ok)}#led.moving,#led.settling{background:var(--yel)}#led.busy{background:var(--cyan);animation:p 1s infinite}
+@keyframes p{50%{opacity:.3}}
+#start{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;text-align:center;padding:20px;background:radial-gradient(ellipse at 50% 40%,#2A2D3E 0%,#0E0F16 75%)}
+#start p{color:var(--soft);margin:0;max-width:32ch}
+.ctrls{display:flex;gap:8px;flex-wrap:wrap;margin:12px 0}
+.ctrls button{flex:1 1 auto}
+label.auto{display:flex;align-items:center;gap:10px;min-height:44px;color:var(--soft);font-size:14px}
+label.auto input{width:22px;height:22px;accent-color:var(--yel);flex:none}
+form{display:flex;gap:8px;margin:8px 0}
+input[type=search],input[type=number],input[type=password],select{min-height:46px;border-radius:14px;border:1px solid var(--line);background:var(--card);color:var(--ink);padding:0 12px;font-size:16px}
+form input{flex:1}
+.err{background:#4a1520;color:#ffd6dc;border-radius:14px;padding:10px 12px;margin:10px 0;display:none}
+
+/* card shown after a scan */
+.res{background:var(--card2);border:1px solid var(--line);border-radius:22px;margin:14px 0;overflow:hidden}
+.hero{display:flex;flex-direction:column;align-items:center;text-align:center;padding:18px 14px 14px;gap:6px}
+.cardpic{position:relative;width:min(58vw,220px);aspect-ratio:63/88;border-radius:12px;overflow:hidden;background:var(--line);transform:rotate(-2deg);animation:pop .45s ease-out}
+.cardpic img{width:100%;height:100%;object-fit:cover;display:block}
+@keyframes pop{from{transform:scale(.85) rotate(-5deg);opacity:.4}to{transform:scale(1) rotate(-2deg);opacity:1}}
+.foil::after{content:"";position:absolute;inset:0;background:linear-gradient(115deg,transparent 25%,rgba(255,255,255,.45) 42%,rgba(140,220,255,.35) 50%,rgba(255,160,240,.3) 58%,transparent 75%) 0 0/250% 100%;mix-blend-mode:screen;animation:foil 3.2s linear infinite;pointer-events:none}
+@keyframes foil{from{background-position:120% 0}to{background-position:-120% 0}}
+.hero h2{font-size:26px;font-weight:800;margin-top:10px}
+.meta{color:var(--soft);font-size:14px}
+.pills{display:flex;flex-wrap:wrap;gap:6px;justify-content:center;margin-top:4px}
+.price{display:flex;align-items:flex-end;justify-content:space-between;gap:10px;margin:0 14px;padding:12px 14px;border-radius:18px;background:var(--card);border:1px solid var(--line)}
+.big{font-family:Rubik,sans-serif;font-size:32px;font-weight:800;color:var(--yel);line-height:1}
+.up{color:var(--okt)}.down{color:var(--bad)}
+.sec{border-top:1px solid var(--line);padding:12px 14px;margin-top:12px}
+.sec h3{font-size:14px;color:var(--soft);font-weight:600;margin-bottom:8px;font-family:Inter,sans-serif}
 table{width:100%;border-collapse:collapse;font-size:13px}
 .tw{overflow-x:auto}
-label.auto{display:flex;align-items:center;gap:10px;min-height:44px;color:var(--soft);font-size:15px}
-label.auto input{width:22px;height:22px;accent-color:var(--yel)}
 td,th{padding:6px 4px;text-align:left;border-bottom:1px solid var(--line)}
 th{color:var(--soft);font-weight:600;font-size:12px}
 td.n{text-align:right;white-space:nowrap}
@@ -57,32 +77,104 @@ td.n{text-align:right;white-space:nowrap}
 .track{height:10px;background:var(--line);border-radius:9px;position:relative}
 .track i{position:absolute;top:-3px;width:4px;height:16px;background:var(--yel);border-radius:2px}
 .track::after{content:"";position:absolute;left:50%;top:-2px;width:2px;height:14px;background:var(--soft);opacity:.6}
+.types{display:grid;grid-template-columns:repeat(auto-fit,minmax(100px,1fr));gap:8px}
+.types button{display:flex;flex-direction:column;align-items:center;gap:2px;min-height:56px;font-size:13px}
+.types button .small{color:var(--yel)}
+.types button.on{border:2px solid var(--yel);background:rgba(255,210,63,.1)}
+.types button:disabled:not(.on){opacity:.4}
 .choices{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
 .choices button{padding:6px;min-height:0;display:flex;flex-direction:column;gap:4px;font-weight:500;font-size:12px;text-align:center}
-.choices img{width:100%;aspect-ratio:63/88;object-fit:cover;border-radius:5px;background:#000}
-.row{display:flex;gap:8px;padding:12px;border-top:1px solid var(--line);flex-wrap:wrap}
-.row button{flex:1}
-form{display:flex;gap:8px;margin:8px 0}
-form input{flex:1;min-height:46px;border-radius:12px;border:1px solid var(--line);background:var(--card);color:var(--ink);padding:0 12px;font-size:16px}
+.choices img{width:100%;aspect-ratio:63/88;object-fit:cover;border-radius:6px;background:#000}
+.row{display:flex;gap:8px;padding:12px 14px;flex-wrap:wrap}
+.row button{flex:1 1 auto}
 
-#coll h2{font-size:22px;font-weight:800}
-.chd{display:flex;justify-content:space-between;align-items:end;margin:22px 0 8px}
-#total b{display:block;font-size:24px;color:var(--yel);text-align:right}
+/* lists */
+.chd{display:flex;justify-content:space-between;align-items:end;margin:22px 0 8px;gap:8px}
+.chd h2{font-size:20px;font-weight:700}
 .item{display:grid;grid-template-columns:44px minmax(0,1fr) auto 40px;gap:10px;align-items:center;padding:8px 0;border-bottom:1px solid var(--line)}
 .item img{width:44px;aspect-ratio:63/88;object-fit:cover;border-radius:4px;background:var(--line)}
 .item b{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:600}
-.item .del{min-height:40px;width:40px;padding:0;background:none;color:var(--soft);font-size:20px}
-.err{background:#4a1520;color:#ffd6dc;border-radius:12px;padding:10px 12px;margin:10px 0;display:none}
-footer{color:var(--soft);font-size:12px;padding:24px 0 40px}
+.item .del{min-height:40px;width:40px;padding:0;background:none;border:0;color:var(--soft);font-size:20px}
+.tsel{display:block;margin-top:4px;max-width:100%;min-height:36px;border-radius:8px;font-size:14px;padding:0 6px}
+.strip{display:flex;gap:8px;overflow-x:auto;padding-bottom:4px}
+.mini{flex:0 0 auto;display:flex;align-items:center;gap:8px;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:6px 10px 6px 6px;min-height:58px;max-width:200px;text-align:left}
+.mini img{width:34px;aspect-ratio:63/88;object-fit:cover;border-radius:4px;background:var(--line)}
+.mini b{display:block;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+/* binder */
+.bhead{padding:16px 0 10px}
+.bval{font-family:Rubik,sans-serif;font-size:34px;font-weight:800;color:var(--yel);line-height:1.05}
+.chips{display:flex;gap:8px;overflow-x:auto;padding:2px 0 10px}
+.chips button{flex:0 0 auto;min-height:38px;padding:0 14px;border-radius:999px;font-size:13px}
+.chips button.on{background:var(--yel);border-color:var(--yel);color:#12131C}
+.tools{display:flex;gap:8px;align-items:center;margin-bottom:10px}
+.tools select{flex:1}
+.page{background:var(--card2);border:1px solid var(--line);border-radius:20px;padding:12px}
+.pockets{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.pocket{position:relative;aspect-ratio:63/88;border-radius:9px;overflow:hidden;padding:0;border:0;min-height:0;background:var(--line)}
+.pocket img{width:100%;height:100%;object-fit:cover;display:block}
+.pocket .tag{position:absolute;right:4px;bottom:4px;padding:1px 6px;border-radius:999px;background:rgba(18,19,28,.88);color:var(--yel);font-size:11px;font-weight:700}
+.pocket .dup{position:absolute;left:4px;top:4px;padding:1px 6px;border-radius:999px;background:var(--cyan);color:#12131C;font-size:11px;font-weight:700}
+.pocket .gr{position:absolute;right:4px;top:4px;width:20px;height:20px;border-radius:10px;background:var(--yel);color:#12131C;font-size:12px;font-weight:800;display:flex;align-items:center;justify-content:center}
+.pocket.foil::after{opacity:.55}
+.pocket.miss{background:transparent;border:2px dashed #3A3D52;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;color:var(--soft);font-size:11px;padding:4px;text-align:center}
+.pocket.miss b{color:var(--ink);font-size:11px;font-weight:600}
+.pocket.miss .tag{position:static;background:none;padding:0}
+.pocket.empty{background:transparent;border:1px solid #23253A}
+.pager{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:10px}
+.pager button{min-width:88px}
+.prog{height:8px;border-radius:4px;background:var(--line);overflow:hidden}
+.prog i{display:block;height:100%;background:linear-gradient(90deg,var(--yel),var(--red));border-radius:4px}
+.setrow{display:block;width:100%;text-align:left;background:var(--card);border:1px solid var(--line);border-radius:16px;padding:12px 14px;margin-bottom:8px}
+.setrow .top{display:flex;justify-content:space-between;gap:8px;margin-bottom:8px;font-size:14px}
+.box{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:14px 16px;margin:12px 0}
+.box h3{font-size:16px;font-weight:700;margin-bottom:10px}
+
+/* stats */
+.badges{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+.badge{display:flex;flex-direction:column;align-items:center;gap:6px;padding:10px 4px;border-radius:16px;background:var(--card);border:1px solid var(--line);text-align:center;font-size:11px;line-height:1.25}
+.badge i{width:46px;height:46px;border-radius:23px;display:flex;align-items:center;justify-content:center;font:800 13px Rubik,sans-serif;font-style:normal;color:#12131C}
+.badge.no{color:var(--soft)}.badge.no i{background:var(--line)!important;color:var(--soft)}
+.toprow{display:flex;align-items:center;gap:10px;padding:6px 0}
+.toprow img{width:30px;aspect-ratio:63/88;object-fit:cover;border-radius:4px;background:var(--line)}
+.typebar{display:grid;grid-template-columns:78px minmax(0,1fr) 64px;gap:10px;align-items:center;font-size:13px;margin:7px 0}
+.typebar .t{height:10px;border-radius:5px;background:var(--line);overflow:hidden}.typebar .t i{display:block;height:100%;border-radius:5px}
+
+/* bottom tabs */
+nav.tabs{position:fixed;left:0;right:0;bottom:0;display:flex;justify-content:space-around;background:#161722;border-top:1px solid var(--line);padding:8px 8px calc(10px + env(safe-area-inset-bottom));z-index:20}
+nav.tabs button{flex:1;max-width:140px;display:flex;flex-direction:column;align-items:center;gap:3px;background:none;border:0;color:var(--soft);font-size:12px;min-height:52px;padding:4px}
+nav.tabs button.on{color:var(--yel)}
+nav.tabs svg{width:24px;height:24px}
+
+/* sheet, flash, toast */
+#sheet{position:fixed;inset:0;background:rgba(6,7,12,.7);display:none;align-items:flex-end;justify-content:center;z-index:30}
+#sheet.on{display:flex}
+#sheetBody{width:100%;max-width:640px;max-height:88vh;overflow:auto;background:var(--card2);border:1px solid var(--line);border-radius:24px 24px 0 0;padding:16px 16px calc(20px + env(safe-area-inset-bottom))}
+#flash{position:fixed;inset:0;display:none;flex-direction:column;align-items:center;justify-content:center;gap:8px;z-index:40;background:radial-gradient(circle at 50% 45%,rgba(255,210,63,.55),rgba(18,19,28,.92) 65%);pointer-events:none;text-align:center}
+#flash.on{display:flex;animation:fl 1.8s ease-out forwards}
+#flash b{font:800 54px Rubik,sans-serif;color:var(--yel);text-shadow:0 4px 30px rgba(255,210,63,.6)}
+#flash span{font:700 20px Rubik,sans-serif}
+@keyframes fl{0%{opacity:0;transform:scale(.8)}12%{opacity:1;transform:scale(1.05)}25%{transform:scale(1)}80%{opacity:1}100%{opacity:0}}
+#toast{position:fixed;left:50%;bottom:calc(96px + env(safe-area-inset-bottom));transform:translateX(-50%);background:#262838;border:1px solid var(--line);color:var(--ink);padding:10px 16px;border-radius:14px;font-weight:600;font-size:14px;display:none;z-index:35;max-width:90vw;text-align:center}
+#toast.on{display:block}
+footer{color:var(--soft);font-size:12px;padding:24px 0 20px}
 details{margin:8px 0;color:var(--soft);font-size:14px}
+@media (prefers-reduced-motion: reduce){*,*::after{animation:none!important;transition:none!important}}
 </style>
 </head>
 <body>
 <div class="wrap">
-  <header><h1><span class="dot"></span>Card scanner</h1><span class="small"><span id="libNote">Loading card library…</span><br><span id="ratesNote"></span></span></header>
 
+<section class="tab on" id="tab-scan">
+  <header><div><h1>Card Scanner</h1><span class="small"><span id="libNote">Loading card library…</span> · <span id="ratesNote"></span></span></div></header>
+  <div class="stats3">
+    <div class="stat"><span>This session</span><b id="sessCount">0 cards</b></div>
+    <div class="stat"><span>Session value</span><b id="sessValue" style="color:var(--yel)">£0.00</b></div>
+    <div class="stat"><span>Streak</span><b id="sessStreak" style="color:var(--cyan)">0</b></div>
+  </div>
   <div id="stage">
     <video id="video" playsinline muted></video>
+    <div id="guide"></div>
     <div id="status"><span id="led"></span><span id="statusText">Camera off</span></div>
     <div id="start">
       <h2>Hands-free scanning</h2>
@@ -90,43 +182,84 @@ details{margin:8px 0;color:var(--soft);font-size:14px}
       <button class="primary" id="startBtn">Start camera</button>
     </div>
   </div>
-
   <div class="ctrls">
     <button id="scanBtn" disabled>Scan now</button>
     <button id="calBtn" disabled>Reset empty tray</button>
     <button id="torchBtn" disabled>Light off</button>
   </div>
-  <label class="auto"><input type="checkbox" id="autoAdd"> Add every scan to the list automatically</label>
+  <label class="auto"><input type="checkbox" id="autoAdd"> Add matched cards automatically</label>
   <div class="err" id="err"></div>
-
   <form id="searchForm" autocomplete="off">
-    <input id="q" placeholder="Or type a name or number, e.g. Charizard 4/102" enterkeyhint="search">
+    <input type="search" id="q" placeholder="Or type a name or number, e.g. Charizard 4/102" enterkeyhint="search">
     <button type="submit">Find</button>
   </form>
-
   <div id="result"></div>
+  <div id="unsureSlot"></div>
+  <div id="recentBox"><div class="chd"><h2>Just added</h2><span class="small" id="recentNote"></span></div><div class="strip" id="recent"></div></div>
+</section>
 
-  <div id="coll">
-    <div class="chd"><h2>Scanned cards</h2><div id="total"></div></div>
-    <div id="list"></div>
-    <div class="ctrls"><button id="csvBtn">Export CSV</button><button id="clearBtn">Clear list</button></div>
+<section class="tab" id="tab-binder">
+  <div class="bhead">
+    <span class="small">Collection value</span>
+    <div style="display:flex;align-items:baseline;gap:10px;flex-wrap:wrap"><span class="bval" id="bValue">£0.00</span><span id="bChange" class="small"></span></div>
+    <span class="small" id="bCounts"></span>
+    <div class="small" id="detailNote"></div>
   </div>
+  <div class="chips" id="bChips"></div>
+  <div class="tools">
+    <select id="bSort" aria-label="Sort cards">
+      <option value="new">Newest first</option><option value="value">Most valuable</option><option value="name">Name A–Z</option><option value="set">Set and number</option><option value="change">Biggest price rise</option>
+    </select>
+    <button id="bView" style="flex:none">List view</button>
+  </div>
+  <div id="bPocketsBox" class="page"><div class="pockets" id="bPockets"></div><div class="pager"><button id="bPrev">Back</button><span class="small" id="bPage"></span><button id="bNext">Next</button></div></div>
+  <div id="coll" style="display:none">
+    <div class="chd"><h2>All cards</h2><div id="total"></div></div>
+    <div id="list"></div>
+  </div>
+  <div class="ctrls"><button id="priceBtn">Update prices</button><button id="csvBtn">Export CSV</button></div>
+  <div class="chd"><h2>Sets</h2><span class="small">Tap a set to see what's missing</span></div>
+  <div id="setList"></div>
+  <div class="ctrls"><button id="clearBtn">Clear all cards</button></div>
+</section>
 
-  <section id="aiBox">
-    <h2>AI backup</h2>
+<section class="tab" id="tab-stats">
+  <header><div><h1>Trainer stats</h1><span class="small" id="sSince"></span></div></header>
+  <h3 style="font-size:16px;margin-bottom:8px">Badges</h3>
+  <div class="badges" id="sBadges"></div>
+  <div class="box"><h3>Most valuable</h3><div id="sTop"></div></div>
+  <div class="box"><h3>Value by type</h3><div id="sTypes"></div></div>
+  <div class="box"><h3>Share</h3><p class="small">Make a picture of the collection to send to friends.</p><div class="ctrls" style="margin-bottom:0"><button id="shareColl">Share collection picture</button></div></div>
+  <div class="box"><h3>Backup</h3><p class="small">Cards are saved on this phone only. Save a backup file now and then, so nothing is lost if the phone is reset.</p><div class="ctrls" style="margin-bottom:0"><button id="backupBtn">Save backup file</button><button id="restoreBtn">Restore from file</button></div><input type="file" id="restoreFile" accept=".json,application/json" style="display:none"><p class="small" id="backupNote"></p></div>
+  <div class="box"><h3>Scanning settings</h3>
+    <label class="auto"><input type="checkbox" id="setSound"> Chime when a card is added</label>
+    <label class="auto"><input type="checkbox" id="setBuzz"> Buzz when a card is added</label>
+    <label class="auto" style="justify-content:space-between">Big flash for cards worth over £<input type="number" id="setFlash" min="0" step="1" style="width:90px"></label>
+  </div>
+  <section id="aiBox" class="box">
+    <h3>AI backup</h3>
     <p class="small">Cards are matched by picture first, for free. When the match isn't sure, an AI can look at the photo instead. It costs roughly 10–20p per 1,000 cards, paid to Anthropic with your own API key. The key stays on this phone only.</p>
-    <input id="aiKey" type="password" autocomplete="off" placeholder="Paste your Anthropic API key (sk-ant-…)">
+    <input id="aiKey" type="password" autocomplete="off" placeholder="Paste your Anthropic API key (sk-ant-…)" style="width:100%;margin:6px 0">
     <label class="auto"><input type="checkbox" id="aiOn"> Use AI when the picture match isn't sure</label>
     <label class="auto"><input type="checkbox" id="aiAlways"> Use AI for every card (more accurate, costs more)</label>
     <p class="small" id="aiStats"></p>
     <div class="ctrls"><button id="aiForget">Remove key from this phone</button></div>
     <p class="small">Get a key at <a href="https://console.anthropic.com/settings/keys" target="_blank" rel="noopener">console.anthropic.com</a> (add a little credit under Billing first).</p>
   </section>
-
   <details><summary>Debug</summary><canvas id="dbg" style="width:100%;background:#000;margin-top:8px"></canvas><pre id="dbgText" style="white-space:pre-wrap;font-size:12px"></pre></details>
+  <footer>Card data and prices from TCGdex (Cardmarket in euros, TCGplayer in US dollars), converted to pounds at today's rate. Extra card pictures from pokemontcg.io. Centering is measured from the photo; corners, edges and surface still need checking by eye. Not affiliated with Nintendo or The Pokémon Company.</footer>
+</section>
 
-  <footer>Card data and prices from TCGdex (Cardmarket in euros, TCGplayer in US dollars), converted to pounds at today's rate. Cards are identified by matching the photo against official card images, with optional AI help. Centering is measured from the photo; corners, edges and surface still need checking by eye. Not affiliated with Nintendo or The Pokémon Company.</footer>
 </div>
+
+<nav class="tabs" aria-label="Sections">
+  <button class="on" data-tab="scan"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2"/><rect x="8" y="7" width="8" height="10" rx="1"/></svg>Scan</button>
+  <button data-tab="binder"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="3" y="3" width="7" height="9" rx="1"/><rect x="14" y="3" width="7" height="9" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>Binder</button>
+  <button data-tab="stats"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M8 21h8M12 17v4M7 4h10v5a5 5 0 0 1-10 0V4z"/><path d="M17 5h3v2a3 3 0 0 1-3 3M7 5H4v2a3 3 0 0 0 3 3"/></svg>Stats</button>
+</nav>
+<div id="sheet" role="dialog" aria-modal="true" aria-label="Card details"><div id="sheetBody"></div></div>
+<div id="flash" aria-live="polite"><span id="flashName"></span><b id="flashValue"></b><span class="small">Big one!</span></div>
+<div id="toast" role="status"></div>
 
 <script src="core.js"></script>
 <script src="app.js"></script>
