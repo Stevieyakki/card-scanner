@@ -95,35 +95,86 @@
     return s / a.length;
   }
 
-  // State machine. feed(frame, now) -> 'capture' when a card has been placed and held still.
+  // Difference between two frames after lining them up: tries small shifts (up to 1 pixel each way
+  // at this tiny size) and keeps the best, so a phone wobbling on its stand still counts as still.
+  // Overall brightness changes between the two frames are ignored as well.
+  function shiftDiff(a, b, w) {
+    if (!w || a.length % w) return meanAbsDiff(a, b);
+    const h = a.length / w; let best = 1e9, ma = 0, mb = 0;
+    for (let i = 0; i < a.length; i++) { ma += a[i]; mb += b[i]; }
+    const d = (ma - mb) / a.length;                  // ignore light flicker / exposure steps too
+    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+      let s = 0, n = 0;
+      for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) { s += Math.abs(a[y * w + x] - b[(y + dy) * w + x + dx] - d); n++; }
+      if (s / n < best) best = s / n;
+    }
+    return best;
+  }
+
+  // Like meanAbsDiff, but ignores an overall brightness change (the camera adjusting its exposure),
+  // so the empty tray still looks empty after the light shifts.
+  function normDiff(a, b) {
+    let ma = 0, mb = 0; for (let i = 0; i < a.length; i++) { ma += a[i]; mb += b[i]; }
+    const d = (ma - mb) / a.length; let s = 0;
+    for (let i = 0; i < a.length; i++) s += Math.abs(a[i] - b[i] - d);
+    return s / a.length;
+  }
+
+  // Average edge strength of a frame; used to turn a difference into roughly "how many pixels it moved".
+  function edgeLevel(a, w) {
+    if (!w || a.length % w) return 0;
+    const h = a.length / w; let s = 0, n = 0;
+    for (let y = 0; y < h - 1; y++) for (let x = 0; x < w - 1; x++) { s += Math.abs(a[y * w + x + 1] - a[y * w + x]) + Math.abs(a[(y + 1) * w + x] - a[y * w + x]); n++; }
+    return s / n;
+  }
+
+  // State machine. feed(frame, now, width) -> 'capture' when a card has been placed and held still.
+  // Steady mode: frames are aligned before comparing, the "still" level adapts to how grainy the
+  // camera is, one-off blips don't restart the wait, and the empty tray is re-learned after every card.
   function makeDetector(opt = {}) {
     const PRESENT = opt.present ?? 14;   // mean diff vs empty tray meaning "something is there"
-    const STILL = opt.still ?? 2.2;      // mean diff between frames meaning "not moving"
+    const STILL = opt.still ?? 2.2;      // lowest "not moving" level; raised automatically for grainy cameras
     const HOLD = opt.hold ?? 700;        // ms still before capture
+    const SHIFT = opt.shift ?? 0.5;      // estimated movement (pixels at this tiny size) still counted as a wobble
+    const REBASE = opt.rebase ?? 600;    // ms of still, empty tray before it is re-learned
     let base = null, prev = null, stillSince = 0, armed = true, state = 'empty';
+    let noise = 1, smooth = 0, smoothShift = 0, bumps = 2, emptySince = 0, rebases = 0;
+    const thr = () => Math.min(6, Math.max(STILL, noise * 3));
     return {
-      setBase(f) { base = f.slice(); prev = f.slice(); armed = true; state = 'empty'; },
+      setBase(f) { base = f.slice(); prev = f.slice(); armed = true; state = 'empty'; stillSince = 0; emptySince = 0; },
       get hasBase() { return !!base; },
       get state() { return state; },
+      get info() { return { noise: +noise.toFixed(2), still: +thr().toFixed(2), shift: +smoothShift.toFixed(2), rebases }; },
       rearm() { armed = true; },
-      feed(f, now) {
+      feed(f, now, w) {
         if (!base) { this.setBase(f); return null; }
-        const vsBase = meanAbsDiff(f, base);
-        const vsPrev = prev ? meanAbsDiff(f, prev) : 99;
+        const vsBase = normDiff(f, base);
+        const vsPrev = prev ? shiftDiff(f, prev, w) : 99;
+        const moved = prev && w ? meanAbsDiff(f, prev) / Math.max(4, edgeLevel(prev, w)) : 99;
         prev = f.slice();
-        if (vsBase < PRESENT * 0.6) {
-          // empty tray: slowly follow lighting changes, re-arm after a card is removed
+        smooth = vsPrev; smoothShift = Math.min(moved, 20);
+        const stillNow = vsPrev <= thr() || moved <= SHIFT;
+        bumps = stillNow ? 0 : bumps + 1;
+        const isStill = bumps < 2;                     // a single bump pauses the wait instead of restarting it
+        if (vsBase < PRESENT) {
+          // empty tray: learn how grainy the camera is, follow lighting, and re-learn it fully once settled
+          armed = true; stillSince = 0; state = 'empty';
+          if (vsBase >= PRESENT * 0.6) { emptySince = 0; return null; } // maybe a card edge: don't learn it
+          if (vsPrev < 8) noise = noise * 0.9 + vsPrev * 0.1;
           for (let i = 0; i < base.length; i++) base[i] = base[i] * 0.9 + f[i] * 0.1;
-          armed = true; stillSince = 0; state = 'empty'; return null;
+          if (isStill) { if (!emptySince) emptySince = now; else if (now - emptySince >= REBASE) { base = f.slice(); emptySince = now + 1e9; rebases++; } }
+          else emptySince = 0;
+          return null;
         }
-        if (vsBase < PRESENT) { stillSince = 0; state = 'empty'; return null; }
-        if (vsPrev > STILL) { stillSince = 0; state = 'moving'; return null; }
+        emptySince = 0;
+        if (!isStill) { stillSince = 0; state = armed ? 'moving' : 'done'; return null; }
+        if (bumps) { if (stillSince) stillSince += 200; state = armed ? 'settling' : 'done'; return null; }
         if (!stillSince) stillSince = now;
         state = armed ? 'settling' : 'done';
-        if (armed && now - stillSince >= HOLD) { armed = false; state = 'done'; return 'capture'; }
+        if (armed && now - stillSince >= HOLD) { armed = false; state = 'done'; stillSince = 0; return 'capture'; }
         return null;
       },
-      _dbg: () => ({ base, prev })
+      _dbg: () => ({ base, prev, noise, smooth })
     };
   }
 
@@ -216,6 +267,6 @@
     return rows.filter(r => r.trend != null || r.low != null);
   }
 
-  const api = { parseNumber, localIdVariants, cleanName, similarity, rankCandidates, meanAbsDiff, makeDetector, findCardBox, measureCentering, centeringGrade, summarisePrices };
+  const api = { normDiff, shiftDiff, edgeLevel, parseNumber, localIdVariants, cleanName, similarity, rankCandidates, meanAbsDiff, makeDetector, findCardBox, measureCentering, centeringGrade, summarisePrices };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.Core = api;
 })(typeof self !== 'undefined' ? self : this);
