@@ -1,19 +1,30 @@
 """Builds the card fingerprint library used by the scanner's image matching.
 
-Runs on GitHub Actions (see .github/workflows/build-index.yml). It downloads every
-English card image from TCGdex, makes a 64-byte fingerprint of each, and writes:
+Runs on GitHub Actions (see .github/workflows/build-index.yml). It takes every English
+card listed by TCGdex and finds a picture for it from, in order:
+  1. TCGdex's English image
+  2. pokemontcg.io (fills most special subsets, promos, e-Card sets and kits TCGdex has no picture for)
+  3. TCGdex's image of the same card in French, German, Italian, Spanish or Portuguese (same art, same id)
+  4. the fingerprint from the previous build, so cards never drop out if a source goes offline
+It makes a 64-byte fingerprint of each and writes:
   index/cards.json  - [[id, name, image url], ...] in the same order as the fingerprints
   index/hashes.bin  - 64 bytes per card
 The fingerprint must match fingerprint() in core.js exactly.
 """
-import io, json, math, os, sys, time
+import io, json, math, os, re, sys, time
+from urllib.parse import unquote
 from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 import requests
 from PIL import Image
 
-API = "https://api.tcgdex.net/v2/en"
+TCGDEX = "https://api.tcgdex.net/v2/"
+API = TCGDEX + "en"
+PTCG = "https://raw.githubusercontent.com/PokemonTCG/pokemon-tcg-data/master/"
+OTHER_LANGS = ["fr", "de", "it", "es", "pt"]
+# TCGdex set id -> pokemontcg.io set id, where the names don't match
+SET_MANUAL = {"svp": "svp", "30th-c": "me55c", "30th": "me55", "exu": "ex10"}
 FW, FH = 256, 352
 TRAY = (30, 30, 30)  # cards are photographed on a dark tray, so fill transparent corners with dark grey
 OUT = sys.argv[1] if len(sys.argv) > 1 else "index"
@@ -78,8 +89,14 @@ def get(url, tries=4):
     return None
 
 
+def low_url(image):
+    if "pokemontcg.io" in image:
+        return image + ".png"
+    return image + "/low.webp"
+
+
 def work(card):
-    r = get(card["image"] + "/low.webp")
+    r = get(low_url(card["image"]))
     if r is None:
         return None
     try:
@@ -88,22 +105,122 @@ def work(card):
         return None
 
 
+def norm(s):
+    return re.sub(r"[^a-z0-9]", "", (s or "").lower())
+
+
+def num_key(v):
+    return re.sub(r"^([a-z]*)0+(\d)", r"\1\2", unquote(str(v)).lower())
+
+
+def set_of(card_id):
+    return card_id[:card_id.rindex("-")]
+
+
+def ptcg_images(tsets):
+    """TCGdex card id -> pokemontcg.io image base (no extension), for matching cards."""
+    r = get(PTCG + "sets/en.json")
+    if r is None:
+        print("pokemontcg.io data not reachable, skipping", flush=True)
+        return {}
+    psets = r.json()
+    by_id = {p["id"]: p for p in psets}
+    by_name = {norm(p["name"]): p for p in psets}
+    out = {}
+    for t in tsets:
+        sid = t["id"]
+        alt = re.sub(r"^(sv|me)0(\d)", r"\1\2", sid.replace(".", "pt"))
+        p = by_id.get(SET_MANUAL.get(sid, "")) or by_name.get(norm(t["name"])) or by_id.get(sid) or by_id.get(alt)
+        if p:
+            out[sid] = p["id"]
+    return out
+
+
+def ptcg_match(missing, tsets, every):
+    set_map = ptcg_images(tsets)
+    name_count = {}
+    for x in every:
+        k = (set_of(x["id"]), norm(x["name"]))
+        name_count[k] = name_count.get(k, 0) + 1
+    cache, found = {}, {}
+    for c in missing:
+        ps = set_map.get(set_of(c["id"]))
+        if not ps:
+            continue
+        if ps not in cache:
+            r = get(PTCG + f"cards/en/{ps}.json")
+            cache[ps] = r.json() if r is not None else []
+        plist = cache[ps]
+        hit = [p for p in plist if num_key(p["number"]) == num_key(c["localId"])]
+        if len(hit) != 1:  # classic collections reuse the original numbers, so fall back to a unique name
+            hit = [p for p in plist if norm(p["name"]) == norm(c["name"])]
+            if name_count.get((set_of(c["id"]), norm(c["name"]))) != 1:
+                hit = []
+        if len(hit) == 1:
+            small = hit[0].get("images", {}).get("small", "")
+            if small.endswith(".png") and "pokemontcg.io" in small:
+                found[c["id"]] = small[:-4]
+    return found
+
+
+def other_language_images(ids):
+    found = {}
+    for lang in OTHER_LANGS:
+        r = get(TCGDEX + lang + "/cards")
+        if r is None:
+            continue
+        for c in r.json():
+            if c["id"] in ids and c.get("image") and c["id"] not in found:
+                found[c["id"]] = c["image"]
+    return found
+
+
+def previous_build(folder):
+    try:
+        with open(os.path.join(folder, "cards.json"), encoding="utf-8") as f:
+            rows = json.load(f)
+        with open(os.path.join(folder, "hashes.bin"), "rb") as f:
+            blob = f.read()
+        return {row[0]: (row, blob[i * 64:(i + 1) * 64]) for i, row in enumerate(rows)}
+    except (OSError, ValueError):
+        return {}
+
+
 def main():
-    cards = [c for c in get(API + "/cards").json() if c.get("image")]
-    print(f"{len(cards)} cards with images", flush=True)
+    old = previous_build(OUT)
+    every = get(API + "/cards").json()
+    missing = [c for c in every if not c.get("image")]
+    print(f"{len(every)} cards, {len(missing)} without an English picture", flush=True)
+    tsets = get(API + "/sets").json()
+    extra = ptcg_match(missing, tsets, every)
+    print(f"pokemontcg.io pictures for {len(extra)}", flush=True)
+    rest = {c["id"] for c in missing if c["id"] not in extra}
+    foreign = other_language_images(rest)
+    print(f"other-language pictures for {len(foreign)}", flush=True)
+    cards = []
+    for c in every:
+        img = c.get("image") or extra.get(c["id"]) or foreign.get(c["id"])
+        if img:
+            cards.append({"id": c["id"], "name": c["name"], "image": img})
+        elif c["id"] in old:
+            cards.append({"id": c["id"], "name": c["name"], "image": old[c["id"]][0][2]})
     with ThreadPoolExecutor(24) as ex:
         results = list(ex.map(work, cards, chunksize=16))
-    ids, blob = [], bytearray()
+    ids, blob, reused = [], bytearray(), 0
     for c, fp in zip(cards, results):
+        if not fp and c["id"] in old and old[c["id"]][0][2] == c["image"]:
+            fp = old[c["id"]][1]
+            reused += 1
         if fp:
             ids.append([c["id"], c["name"], c["image"]])
             blob += fp
+    print(f"reused {reused} fingerprints from the last build", flush=True)
     os.makedirs(OUT, exist_ok=True)
     with open(os.path.join(OUT, "cards.json"), "w", encoding="utf-8") as f:
         json.dump(ids, f, ensure_ascii=False, separators=(",", ":"))
     with open(os.path.join(OUT, "hashes.bin"), "wb") as f:
         f.write(blob)
-    print(f"fingerprinted {len(ids)} of {len(cards)} cards", flush=True)
+    print(f"library now has {len(ids)} cards (was {len(old)})", flush=True)
 
 
 if __name__ == "__main__":
