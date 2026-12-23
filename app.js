@@ -220,7 +220,7 @@ function crop(canvas, x, y, w, h, scale = 1, prep = false) {
 }
 
 // ---------- card library (image fingerprints) ----------
-let lib = null, libCards = null, libIdx = null; function imgUrl(image, size) { if (!image) return ''; if (image.includes('limitlesstcg')) return image + (size === 'high' ? '.png' : '_LG.png'); return image.includes('pokemontcg.io') ? image + (size === 'high' ? '_hires.png' : '.png') : image + '/' + size + '.webp'; } function libImage(id) { if (!libCards) return null; if (!libIdx) libIdx = new Map(libCards.map(r => [r[0], r[2]])); return libIdx.get(id) || null; }
+let lib = null, libCards = null, libIdx = null; function imgUrl(image, size) { if (!image) return ''; if (image.includes('tcgplayer-cdn')) return image + (size === 'high' ? '_in_1000x1000.jpg' : '_200w.jpg'); if (image.includes('limitlesstcg')) return image + (size === 'high' ? '.png' : '_LG.png'); return image.includes('pokemontcg.io') ? image + (size === 'high' ? '_hires.png' : '.png') : image + '/' + size + '.webp'; } function libImage(id) { if (!libCards) return null; if (!libIdx) libIdx = new Map(libCards.map(r => [r[0], r[2]])); return libIdx.get(id) || null; }
 async function loadLibrary() {
   try {
     const [c, h] = await Promise.all([fetch('index/cards.json'), fetch('index/hashes.bin')]);
