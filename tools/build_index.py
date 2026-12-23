@@ -319,12 +319,9 @@ def main():
     still = [c for c in missing if c["id"] in rest and c["id"] not in foreign]
     lim = limitless_images(still)
     print(f"Limitless pictures for {len(lim)} of {len(still)}", flush=True)
-    last = [c for c in still if c["id"] not in lim]
-    tcgp = tcgplayer_images(last)
-    print(f"TCGplayer pictures for {len(tcgp)} of {len(last)}", flush=True)
     cards = []
     for c in every:
-        img = c.get("image") or extra.get(c["id"]) or foreign.get(c["id"]) or lim.get(c["id"]) or tcgp.get(c["id"])
+        img = c.get("image") or extra.get(c["id"]) or foreign.get(c["id"]) or lim.get(c["id"])
         if img:
             cards.append({"id": c["id"], "name": c["name"], "image": img})
         elif c["id"] in old:
@@ -340,6 +337,24 @@ def main():
             ids.append([c["id"], c["name"], c["image"]])
             blob += fp
     print(f"reused {reused} fingerprints from the last build", flush=True)
+    # TCGplayer last, for every card still without a fingerprint (including ones whose link above was dead)
+    done = {row[0] for row in ids}
+    last = [c for c in missing if c["id"] not in done]
+    tcgp = tcgplayer_images(last)
+    more = [{"id": c["id"], "name": c["name"], "image": tcgp[c["id"]]} for c in last if c["id"] in tcgp]
+    added = 0
+    with ThreadPoolExecutor(12) as ex:
+        for c, fp in zip(more, ex.map(work, more)):
+            if fp:
+                ids.append([c["id"], c["name"], c["image"]])
+                blob += fp
+                done.add(c["id"])
+                added += 1
+    for c in last:  # keep what the last build had if TCGCSV was unreachable
+        if c["id"] not in done and c["id"] in old:
+            ids.append(old[c["id"]][0][:3])
+            blob += old[c["id"]][1]
+    print(f"TCGplayer pictures for {added} of {len(last)}", flush=True)
     os.makedirs(OUT, exist_ok=True)
     with open(os.path.join(OUT, "cards.json"), "w", encoding="utf-8") as f:
         json.dump(ids, f, ensure_ascii=False, separators=(",", ":"))
