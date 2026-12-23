@@ -6,7 +6,8 @@ card listed by TCGdex and finds a picture for it from, in order:
   2. pokemontcg.io (fills most special subsets, promos, e-Card sets and kits TCGdex has no picture for)
   3. TCGdex's image of the same card in French, German, Italian, Spanish or Portuguese (same art, same id)
   4. Limitless TCG's card scans, by official set code and number (fills new promos such as MEP)
-  5. the fingerprint from the previous build, so cards never drop out if a source goes offline
+  5. TCGplayer's product pictures via TCGCSV (McDonald's sets, trainer kits, My First Battle and odd promos)
+  6. the fingerprint from the previous build, so cards never drop out if a source goes offline
 It makes a 64-byte fingerprint of each and writes:
   index/cards.json  - [[id, name, image url], ...] in the same order as the fingerprints
   index/hashes.bin  - 64 bytes per card
@@ -14,7 +15,7 @@ It also builds a separate Japanese library (index/ja-cards.json, index/ja-hashes
 [id, name, image url, set name]) from TCGdex's Japanese cards, which the app loads only when asked.
 The fingerprint must match fingerprint() in core.js exactly.
 """
-import io, json, math, os, re, sys, time
+import io, json, math, os, re, sys, time, unicodedata
 from urllib.parse import unquote
 from concurrent.futures import ThreadPoolExecutor
 
@@ -27,6 +28,19 @@ API = TCGDEX + "en"
 PTCG = "https://raw.githubusercontent.com/PokemonTCG/pokemon-tcg-data/master/"
 OTHER_LANGS = ["fr", "de", "it", "es", "pt"]
 LIMITLESS = "https://limitlesstcg.nyc3.cdn.digitaloceanspaces.com/tpci/"
+TCGCSV = "https://tcgcsv.com/tcgplayer/3/"  # category 3 = Pokemon; build-time use only
+TCGP_IMG = "https://tcgplayer-cdn.tcgplayer.com/product/"
+# TCGdex set id -> TCGplayer group ids
+TCGP_GROUPS = {
+    "miscp": [2374, 1423], "dc1": [1525], "tk-dp-m": [1541], "tk-dp-l": [1541], "tk-hs-r": [1540],
+    "tk-hs-g": [1540], "tk-sm-r": [2069], "2024sv": [24163], "2023sv": [23306], "2014xy": [1692],
+    "2015xy": [1694], "2017sm": [2148], "2018sm": [2364], "mfb": [23330], "tk-xy-su": [1796],
+    "tk-xy-p": [1796], "tk-xy-n": [1532], "tk-xy-w": [1533], "tk-xy-latio": [1536],
+    "tk-xy-latia": [1536], "g1": [1728, 1729], "xya": [1938], "sv10": [24269], "xy10": [1780],
+    "ex7": [1428], "mep": [24451], "svp": [22872], "sm3": [1957], "swsh6": [2807],
+    "30th": [24722, 24837], "hgssp": [1453], "swshp": [2545],
+}
+NAME_ONLY = {"mfb"}  # TCGplayer lists no card numbers for these
 # TCGdex set id -> pokemontcg.io set id, where the names don't match
 SET_MANUAL = {"svp": "svp", "30th-c": "me55c", "30th": "me55", "exu": "ex10"}
 FW, FH = 256, 352
@@ -96,6 +110,8 @@ def get(url, tries=4):
 def low_url(image):
     if "pokemontcg.io" in image:
         return image + ".png"
+    if "tcgplayer-cdn" in image:
+        return image + "_in_1000x1000.jpg"
     if "limitlesstcg" in image:
         return image + "_LG.png"
     return image + "/low.webp"
@@ -178,6 +194,45 @@ def other_language_images(ids):
         for c in r.json():
             if c["id"] in ids and c.get("image") and c["id"] not in found:
                 found[c["id"]] = c["image"]
+    return found
+
+
+def plain_name(s):
+    s = unicodedata.normalize("NFD", s or "")
+    s = "".join(ch for ch in s if not unicodedata.combining(ch)).lower()
+    return re.sub(r"[^a-z0-9]", "", re.sub(r"\(.*?\)|\[.*?\]| - .*$", "", s))
+
+
+def card_number(v):
+    return re.sub(r"^([A-Z]*)0+(?=\d)", r"\1", unquote(str(v or "")).split("/")[0].strip().upper())
+
+
+def tcgplayer_images(missing):
+    """Card id -> TCGplayer picture base (no suffix). The set, name and number must all agree."""
+    cache, found = {}, {}
+    for c in missing:
+        sid = set_of(c["id"])
+        for gid in TCGP_GROUPS.get(sid, []):
+            if gid not in cache:
+                try:
+                    r = session.get(f"{TCGCSV}{gid}/products", timeout=30, headers={"User-Agent": "card-scanner/1.0"})
+                    cache[gid] = r.json()["results"] if r.status_code == 200 else []
+                except (requests.RequestException, ValueError, KeyError):
+                    cache[gid] = []
+                if not cache[gid]:
+                    print(f"TCGCSV group {gid} not available", flush=True)
+                time.sleep(0.2)
+        hits = []
+        for gid in TCGP_GROUPS.get(sid, []):
+            for p in cache[gid]:
+                if not p.get("imageCount") or plain_name(p.get("name")) != plain_name(c["name"]):
+                    continue
+                num = next((e.get("value") for e in p.get("extendedData", []) if e.get("name") == "Number"), "")
+                if sid in NAME_ONLY or card_number(num) == card_number(c["localId"]):
+                    hits.append(p)
+        if hits:  # the shortest title is the plain printing, not a stamped or patterned variant
+            best = min(hits, key=lambda p: (len(p["name"]), p["productId"]))
+            found[c["id"]] = f"{TCGP_IMG}{best['productId']}"
     return found
 
 
@@ -264,9 +319,12 @@ def main():
     still = [c for c in missing if c["id"] in rest and c["id"] not in foreign]
     lim = limitless_images(still)
     print(f"Limitless pictures for {len(lim)} of {len(still)}", flush=True)
+    last = [c for c in still if c["id"] not in lim]
+    tcgp = tcgplayer_images(last)
+    print(f"TCGplayer pictures for {len(tcgp)} of {len(last)}", flush=True)
     cards = []
     for c in every:
-        img = c.get("image") or extra.get(c["id"]) or foreign.get(c["id"]) or lim.get(c["id"])
+        img = c.get("image") or extra.get(c["id"]) or foreign.get(c["id"]) or lim.get(c["id"]) or tcgp.get(c["id"])
         if img:
             cards.append({"id": c["id"], "name": c["name"], "image": img})
         elif c["id"] in old:
